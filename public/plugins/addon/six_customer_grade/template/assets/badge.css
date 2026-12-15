@@ -35,3 +35,49 @@
 }
 .home-main [data-six-grade="home"] { max-width: min(1.25rem, 15vw); }
 .home-main [data-six-grade="home"] + .name { grid-column: 1 / -1; }
+
+@media screen and (max-width: 750px) {
+  .home-main .info-first:has([data-six-grade="home"]) {
+    width: 100%;
+    height: auto;
+    align-items: center;
+    margin-bottom: 10px;
+  }
+  .home-main .info-first .name-box:has(> [data-six-grade="home"]) {
+    flex: 1;
+    min-width: 0;
+    max-width: none;
+    margin-left: 9px;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .home-main .name-box:has(> [data-six-grade]) .hello {
+    font-size: 14px;
+    max-width: none;
+    line-height: 21px;
+  }
+  .home-main [data-six-grade="home"] {
+    grid-area: 1 / 2 / 3 / 3;
+    max-width: 40vw;
+    min-height: 40px;
+    padding: 0 10px;
+    align-self: center;
+    font-size: 14px;
+  }
+  .home-main [data-six-grade="home"] + .name { grid-column: 1; font-size: 12px; line-height: 18px; }
+  .home-main .info-first:has([data-six-grade]) ~ .info-second {
+    width: 100%;
+    gap: 4px;
+  }
+  .home-main .info-first:has([data-six-grade]) ~ .info-second > div { font-size: 12px; }
+  .home-main .info-first:has([data-six-grade]) ~ .info-second .phone-number { overflow-wrap: anywhere; }
+  .box-top .right-name:has([data-six-grade]) { flex-wrap: wrap; gap: 8px; }
+  .box-top .right-name > div:has(> [data-six-grade]) {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    max-width: 100%;
+  }
+  .box-top .right-name .name-text:has(+ [data-six-grade]) { overflow-wrap: anywhere; }
+  [data-six-grade="account"] { margin: 0; min-height: 40px; }
+}

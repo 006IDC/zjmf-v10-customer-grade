@@ -18,3 +18,20 @@
 @media (max-width: 640px) {
   .grade-account { width: calc(100% - 24px); margin: 12px; padding: 18px; }
 }
+.grade-account .grade-home-link { display: none; }
+@media (max-width: 750px) {
+  .grade-account {
+    font-family: system-ui, sans-serif;
+    overflow-wrap: anywhere;
+    font-size: 15px;
+  }
+  .grade-account .grade-home-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    color: var(--color-primary, #0052d9);
+    font-size: 14px;
+    margin-bottom: 8px;
+  }
+  .grade-account [data-grade] { font-size: 22px; }
+}
