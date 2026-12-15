@@ -1,0 +1,53 @@
+<?php
+namespace addon\six_customer_grade\controller;
+
+use addon\six_customer_grade\service\Grades;
+use addon\six_customer_grade\service\Access;
+use app\event\controller\PluginAdminBaseController;
+
+final class GradeController extends PluginAdminBaseController
+{
+    public function gradeList() {
+        if (!Access::allowed(__FUNCTION__)) return $this->denied();
+        return json(Grades::listing());
+    }
+    public function createGrade() {
+        if (!Access::allowed(__FUNCTION__)) return $this->denied();
+        return json(Grades::save($this->request->param()));
+    }
+    public function updateGrade() {
+        if (!Access::allowed(__FUNCTION__)) return $this->denied();
+        return json(Grades::save($this->request->param(), (int)$this->request->param('id')));
+    }
+    public function clientGrade() {
+        if (!Access::allowed(__FUNCTION__)) return $this->denied();
+        $clientId = (int)$this->request->param('client_id');
+        if ($this->scopeDenied($clientId)) return json(['status'=>400,'msg'=>lang('permission_denied')]);
+        return json(Grades::client($clientId));
+    }
+    public function assignGrade() {
+        if (!Access::allowed(__FUNCTION__)) return $this->denied();
+        $clientId = (int)$this->request->param('client_id');
+        if ($this->scopeDenied($clientId)) return json(['status'=>400,'msg'=>lang('permission_denied')]);
+        return json(Grades::grant($clientId,
+            (int)$this->request->param('grade_id')));
+    }
+    public function revokeGrade() {
+        if (!Access::allowed(__FUNCTION__)) return $this->denied();
+        $clientId = (int)$this->request->param('client_id');
+        if ($this->scopeDenied($clientId)) return json(['status'=>400,'msg'=>lang('permission_denied')]);
+        return json(Grades::revoke($clientId));
+    }
+    private function denied()
+    {
+        return json(['status'=>404,'msg'=>lang('permission_denied')]);
+    }
+    // Match the host's customer-detail scope contract before reading or changing a grant.
+    private function scopeDenied(int $clientId): bool
+    {
+        foreach ((array)hook('plugin_check_client_limit', ['client_id'=>$clientId]) as $scope) {
+            if (isset($scope['status']) && (int)$scope['status'] === 400) return true;
+        }
+        return false;
+    }
+}

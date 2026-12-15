@@ -1,0 +1,259 @@
+(function (window) {
+  'use strict';
+  var previousOnload = window.onload;
+  window.onload = function () {
+    var element = document.querySelector('.customer-grade');
+    // V10 10.7.4 publishes comConfig and Axios as global lexical bindings.
+    // They need not be properties on window.
+    if (!element || typeof Vue === 'undefined' || typeof Axios === 'undefined' || typeof comConfig === 'undefined') {
+      if (typeof previousOnload === 'function') previousOnload();
+      return;
+    }
+    new Vue({
+      components: { comConfig: comConfig },
+      data: function () {
+        return {
+          grades: [], loading: false, gradeError: '', competingProvider: '',
+          columns: [
+            { colKey: 'id', title: 'ID', width: 80 },
+            { colKey: 'name', title: '等级名称', width: 180 },
+            { colKey: 'status', title: '状态', width: 100 },
+            { colKey: 'products', title: '指定商品与减免比例', minWidth: 280, ellipsis: true },
+            { colKey: 'op', title: '操作', width: 160 }
+          ],
+          editVisible: false, toggleVisible: false, editingId: 0, toggleTarget: null,
+          form: { name: '', status: 1, products: [] }, formError: '', saving: false, rowKey: 0,
+          clientId: null, client: null, clientError: '', clientLoading: false,
+          clientKeyword: '', clientResults: [], selectedClientSearchId: null,
+          clientSearchError: '', clientSearchLoading: false, clientSearchSeq: 0, clientReadSeq: 0,
+          selectedGradeId: null, clientSaving: false
+        };
+      },
+      computed: {
+        activeGrades: function () { return this.grades.filter(function (g) { return Number(g.status) === 1; }); }
+      },
+      created: function () { this.loadGrades(); },
+      methods: {
+        message: function (type, text) {
+          if (this.$message && typeof this.$message[type] === 'function') this.$message[type](text);
+        },
+        errorText: function (error, fallback) {
+          var body = error && (error.response && error.response.data || error.data);
+          return body && typeof body.msg === 'string' && body.msg ? body.msg : fallback;
+        },
+        searchErrorText: function (error) {
+          var body = error && (error.response && error.response.data || error.data);
+          var status = Number(error && error.response && error.response.status || body && body.status);
+          if (status === 401) return '请重新登录后台后再搜索';
+          if (status === 403) return '当前管理员没有查看该列表的权限';
+          if (status === 404) return '搜索入口暂不可用，请使用已知 ID';
+          return this.errorText(error, '搜索失败，请重试或使用已知 ID');
+        },
+        unwrap: function (response) {
+          var body = response && response.data;
+          if (!body || Number(body.status) !== 200) throw { data: body };
+          return body.data || {};
+        },
+        productSummary: function (products) {
+          return products.map(function (p) {
+            return '#' + p.product_id + ' · 减免 ' + Number(p.discount_percent).toFixed(2) + '%';
+          }).join('；');
+        },
+        loadGrades: async function () {
+          this.loading = true; this.gradeError = '';
+          try {
+            var data = this.unwrap(await Axios.get('/customer_grade/grade'));
+            if (!Array.isArray(data.list)) throw new Error('等级列表格式不正确');
+            this.grades = data.list;
+            this.competingProvider = String(data.competing_provider || '');
+          } catch (error) {
+            this.gradeError = this.errorText(error, error.message || '等级加载失败，请重试');
+          } finally { this.loading = false; }
+        },
+        blankProduct: function () { return { key: ++this.rowKey, product_id: null, discount_percent: null,
+          searchKeyword: '', searchResults: [], selectedSearchId: null, searchError: '', searchLoading: false, searchSeq: 0 }; },
+        openCreate: function () {
+          this.editingId = 0; this.form = { name: '', status: 1, products: [this.blankProduct()] };
+          this.formError = ''; this.editVisible = true;
+        },
+        openEdit: function (grade) {
+          this.editingId = Number(grade.id);
+          this.form = { name: String(grade.name || ''), status: Number(grade.status),
+            products: (grade.products || []).map(function (p) {
+              return { key: ++this.rowKey, product_id: Number(p.product_id), discount_percent: Number(p.discount_percent),
+                searchKeyword: '', searchResults: [], selectedSearchId: null, searchError: '', searchLoading: false, searchSeq: 0 };
+            }, this) };
+          this.formError = ''; this.editVisible = true;
+        },
+        addProduct: function () { this.form.products.push(this.blankProduct()); },
+        removeProduct: function (index) { this.form.products.splice(index, 1); },
+        invalidateProductSearch: function (row) {
+          row.searchSeq++; row.searchResults = []; row.selectedSearchId = null;
+          row.searchError = ''; row.searchLoading = false;
+        },
+        searchProducts: async function (row) {
+          var keyword = String(row.searchKeyword || '').trim();
+          if (!keyword) { this.invalidateProductSearch(row); return; }
+          var ticket = ++row.searchSeq; row.searchLoading = true; row.searchError = '';
+          row.searchResults = []; row.selectedSearchId = null;
+          try {
+            var data = this.unwrap(await Axios.get('/product', { params: { keywords: keyword, page: 1, limit: 20 } }));
+            if (ticket !== row.searchSeq || keyword !== String(row.searchKeyword || '').trim()) return;
+            if (!Array.isArray(data.list)) throw new Error('商品列表格式不正确');
+            row.searchResults = data.list.slice(0, 20).filter(function (item) {
+              return Number.isSafeInteger(Number(item.id)) && Number(item.id) > 0;
+            }).map(function (item) {
+              var name = String(item.name || item.product_name || '商品').slice(0, 80);
+              return { id: Number(item.id), label: name + ' · #' + item.id };
+            });
+            if (!row.searchResults.length) row.searchError = '没有匹配的商品，请核对关键词或使用已知商品 ID';
+          } catch (error) {
+            if (ticket === row.searchSeq) row.searchError = this.searchErrorText(error);
+          } finally { if (ticket === row.searchSeq) row.searchLoading = false; }
+        },
+        chooseProduct: function (row, value) {
+          var id = Number(value == null ? row.selectedSearchId : value);
+          if (row.searchResults.some(function (item) { return item.id === id; })) row.product_id = id;
+        },
+        validatedProducts: function (rows) {
+          var seen = {};
+          return rows.map(function (row) {
+            var id = Number(row.product_id), text = String(row.discount_percent), percent = Number(text);
+            if (!Number.isSafeInteger(id) || id <= 0) throw new Error('请填写有效的商品 ID');
+            if (!/^[0-9]+(?:\.[0-9]{1,2})?$/.test(text) || !Number.isFinite(percent) || percent <= 0 || percent >= 100)
+              throw new Error('减免比例须大于 0%、小于 100%，且最多两位小数');
+            if (seen[id]) throw new Error('同一商品只能填写一次');
+            seen[id] = true;
+            return { product_id: id, discount_percent: Number(percent.toFixed(2)) };
+          });
+        },
+        saveGrade: async function () {
+          if (this.saving) return;
+          var payload;
+          try {
+            var name = this.form.name.trim();
+            if (!name || name.length > 80) throw new Error('请输入 1 至 80 字的等级名称');
+            payload = { name: name, status: Number(this.form.status), products: this.validatedProducts(this.form.products) };
+            if (payload.status !== 0 && payload.status !== 1) throw new Error('请选择等级状态');
+          } catch (error) { this.formError = error.message; return; }
+          this.saving = true; this.formError = '';
+          try {
+            if (this.editingId) this.unwrap(await Axios.put('/customer_grade/grade/' + this.editingId, payload));
+            else this.unwrap(await Axios.post('/customer_grade/grade', payload));
+            this.editVisible = false; this.message('success', '等级已保存'); await this.loadGrades();
+          } catch (error) { this.formError = this.errorText(error, '保存失败，请重试'); }
+          finally { this.saving = false; }
+        },
+        confirmToggle: function (grade) { this.toggleTarget = grade; this.formError = ''; this.toggleVisible = true; },
+        saveToggle: async function () {
+          if (this.saving || !this.toggleTarget) return;
+          var grade = this.toggleTarget;
+          var payload = { status: Number(grade.status) === 1 ? 0 : 1 };
+          this.saving = true; this.formError = '';
+          try {
+            this.unwrap(await Axios.put('/customer_grade/grade/' + Number(grade.id), payload));
+            this.toggleVisible = false; this.message('success', payload.status ? '等级已启用' : '等级已停用');
+            await this.loadGrades();
+          } catch (error) { this.formError = this.errorText(error, '状态更新失败，请重试'); }
+          finally { this.saving = false; }
+        },
+        validClientId: function () {
+          var id = Number(this.clientId);
+          if (!Number.isSafeInteger(id) || id <= 0) throw new Error('请输入有效的客户 ID');
+          return id;
+        },
+        invalidateClient: function () {
+          this.clientReadSeq++;
+          this.client = null; this.selectedGradeId = null;
+          this.clientLoading = false; this.clientError = '';
+        },
+        invalidateClientSearch: function () {
+          this.clientSearchSeq++; this.clientResults = []; this.selectedClientSearchId = null;
+          this.clientSearchError = ''; this.clientSearchLoading = false;
+        },
+        searchClients: async function () {
+          var keyword = String(this.clientKeyword || '').trim();
+          if (!keyword) { this.invalidateClientSearch(); return; }
+          var ticket = ++this.clientSearchSeq;
+          this.clientSearchLoading = true; this.clientSearchError = '';
+          this.clientResults = []; this.selectedClientSearchId = null;
+          try {
+            var data = this.unwrap(await Axios.get('/client', { params: { keywords: keyword, page: 1, limit: 20 } }));
+            if (ticket !== this.clientSearchSeq || keyword !== String(this.clientKeyword || '').trim()) return;
+            if (!Array.isArray(data.list)) throw new Error('客户列表格式不正确');
+            this.clientResults = data.list.slice(0, 20).filter(function (item) {
+              return Number.isSafeInteger(Number(item.id)) && Number(item.id) > 0;
+            }).map(function (item) {
+              var name = String(item.name || item.username || '客户').slice(0, 80);
+              return { id: Number(item.id), label: name + ' · #' + item.id };
+            });
+            if (!this.clientResults.length) this.clientSearchError = '没有匹配的客户，请核对关键词或使用已知客户 ID';
+          } catch (error) {
+            if (ticket === this.clientSearchSeq) this.clientSearchError = this.searchErrorText(error);
+          } finally { if (ticket === this.clientSearchSeq) this.clientSearchLoading = false; }
+        },
+        chooseClient: async function (value) {
+          var id = Number(value == null ? this.selectedClientSearchId : value);
+          if (!this.clientResults.some(function (item) { return item.id === id; })) return;
+          this.clientId = id;
+          await this.loadClient();
+        },
+        loadClient: async function () {
+          var id;
+          try { id = this.validClientId(); } catch (error) { this.invalidateClient(); this.clientError = error.message; return false; }
+          var ticket = ++this.clientReadSeq;
+          this.clientLoading = true; this.clientError = ''; this.client = null;
+          try {
+            var data = this.unwrap(await Axios.get('/customer_grade/client/' + id));
+            if (ticket !== this.clientReadSeq || Number(this.clientId) !== id) return false;
+            if (Number(data.client_id) !== id) throw new Error('客户回读不匹配');
+            this.client = data; this.selectedGradeId = Number(data.grade_id) || null;
+            return true;
+          } catch (error) { if (ticket === this.clientReadSeq) this.clientError = this.errorText(error, error.message || '客户查询失败，请重试'); return false; }
+          finally { if (ticket === this.clientReadSeq) this.clientLoading = false; }
+        },
+        confirmClientGrade: async function (expected, text) {
+          if (!await this.loadClient()) return;
+          if (Number(this.client.grade_id) !== expected) {
+            this.clientError = '当前等级与提交结果不一致，请核对后再操作';
+            return;
+          }
+          this.message('success', text);
+        },
+        assignClient: async function () {
+          if (this.clientSaving || this.clientLoading || !this.client) return;
+          if (this.competingProvider) {
+            this.clientError = '请先停用另一等级插件，再刷新本页并核对报价后分配';
+            return;
+          }
+          var id = Number(this.client.client_id);
+          if (Number(this.clientId) !== id) { this.invalidateClient(); this.clientError = '客户 ID 已改变，请重新查询'; return; }
+          var gradeId = Number(this.selectedGradeId);
+          if (!this.activeGrades.some(function (g) { return Number(g.id) === gradeId; })) {
+            this.clientError = '请选择使用中的等级'; return;
+          }
+          this.clientSaving = true; this.clientError = '';
+          try {
+            this.unwrap(await Axios.put('/customer_grade/client/' + id, { grade_id: gradeId }));
+            if (Number(this.clientId) !== id) { this.invalidateClient(); this.clientError = '客户 ID 已改变，请重新查询并核对原客户操作'; return; }
+            await this.confirmClientGrade(gradeId, '已授予客户等级');
+          } catch (error) { this.clientError = this.errorText(error, '授予失败，请重试'); }
+          finally { this.clientSaving = false; }
+        },
+        revokeClient: async function () {
+          if (this.clientSaving || this.clientLoading || !this.client || !this.client.grade_id) return;
+          var id = Number(this.client.client_id);
+          if (Number(this.clientId) !== id) { this.invalidateClient(); this.clientError = '客户 ID 已改变，请重新查询'; return; }
+          this.clientSaving = true; this.clientError = '';
+          try {
+            this.unwrap(await Axios.delete('/customer_grade/client/' + id));
+            if (Number(this.clientId) !== id) { this.invalidateClient(); this.clientError = '客户 ID 已改变，请重新查询并核对原客户操作'; return; }
+            await this.confirmClientGrade(0, '已撤销客户等级');
+          } catch (error) { this.clientError = this.errorText(error, '撤销失败，请重试'); }
+          finally { this.clientSaving = false; }
+        }
+      }
+    }).$mount(element);
+    if (typeof previousOnload === 'function') previousOnload();
+  };
+})(window);

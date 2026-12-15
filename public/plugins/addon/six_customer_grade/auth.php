@@ -1,0 +1,22 @@
+<?php
+return [[
+    'title'=>'auth_six_customer_grade',
+    'url'=>'',
+    'description'=>'客户等级',
+    'parent'=>'auth_site_management',
+    'child'=>[
+        ['title'=>'auth_six_customer_grade_view','url'=>'index','description'=>'查看等级及客户分配',
+         'auth_rule'=>[
+             'addon\six_customer_grade\controller\GradeController::gradeList',
+             'addon\six_customer_grade\controller\GradeController::clientGrade',
+         ]],
+        ['title'=>'auth_six_customer_grade_create','url'=>'','description'=>'新增等级',
+         'auth_rule'=>['addon\six_customer_grade\controller\GradeController::createGrade']],
+        ['title'=>'auth_six_customer_grade_update','url'=>'','description'=>'修改与停用等级',
+         'auth_rule'=>['addon\six_customer_grade\controller\GradeController::updateGrade']],
+        ['title'=>'auth_six_customer_grade_assign','url'=>'','description'=>'授予客户等级',
+         'auth_rule'=>['addon\six_customer_grade\controller\GradeController::assignGrade']],
+        ['title'=>'auth_six_customer_grade_revoke','url'=>'','description'=>'撤销客户等级',
+         'auth_rule'=>['addon\six_customer_grade\controller\GradeController::revokeGrade']],
+    ],
+]];
