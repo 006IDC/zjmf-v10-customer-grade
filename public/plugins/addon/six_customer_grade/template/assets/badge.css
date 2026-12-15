@@ -1,0 +1,37 @@
+[data-six-grade] {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 6px;
+  max-width: 160px;
+  padding: 2px 8px;
+  border-radius: 5px;
+  background: #eff5ff;
+  color: #234c93;
+  font-size: 13px;
+  line-height: 20px;
+  vertical-align: middle;
+  text-decoration: none;
+  box-sizing: border-box;
+}
+[data-six-grade]::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--grade-color, #0052d9);
+}
+[data-six-grade]:hover, [data-six-grade]:focus-visible { text-decoration: underline; }
+[data-six-grade="account"] { margin-left: 12px; }
+[data-six-grade] > span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.home-main .info-first .name-box:has(> [data-six-grade="home"]) {
+  display: grid;
+  grid-template-columns: minmax(0, auto) auto;
+  align-items: center;
+  align-content: center;
+  column-gap: 8px;
+  max-width: min(3rem, 36vw);
+}
+.home-main [data-six-grade="home"] { max-width: min(1.25rem, 15vw); }
+.home-main [data-six-grade="home"] + .name { grid-column: 1 / -1; }

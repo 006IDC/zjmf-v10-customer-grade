@@ -2,9 +2,9 @@
   "version": "v1.0.0",
   "installer": "six_customer_grade-1.0.0.zip",
   "prerelease": false,
-  "runtime_members": 21,
+  "runtime_members": 23,
   "install_directory": "public/plugins/addon/six_customer_grade",
   "extract_to": "public/plugins/",
   "checksum_file": "SHA256SUMS.txt",
-  "archive_time_utc": "2026-12-15T16:24:18Z"
+  "archive_time_utc": "2026-12-15T16:57:00Z"
 }
