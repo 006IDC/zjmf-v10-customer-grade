@@ -60,7 +60,8 @@ namespace {
             'status' => $enabled, 'config' => json_encode($custom)];
         Db::$registry = $expected;
         for ($pass = 0; $pass < 2; $pass++) {
-            if ($plugin->upgrade() !== true || array_keys(Db::$hooks) !== ['clientarea_view_append','after_host_refund','six_grade_discount_at_payment'] || Db::$registry !== $expected) {
+            if ($plugin->upgrade() !== true || array_keys(Db::$hooks) !== ['clientarea_view_append','after_host_refund','six_grade_discount_at_payment',
+                'order_paid', 'after_order_refund', 'five_minute_cron'] || Db::$registry !== $expected) {
                 throw new RuntimeException('Upgrade changed status or custom settings');
             }
         }

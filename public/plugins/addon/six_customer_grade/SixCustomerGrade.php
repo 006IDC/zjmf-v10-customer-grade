@@ -24,7 +24,8 @@ final class SixCustomerGrade extends \app\common\lib\Plugin
             $status = \think\facade\Db::name('plugin')->where('module','addon')->where('name','SixCustomerGrade')
                 ->lock(true)->value('status');
             if ($status === null) return;
-            foreach (['clientarea_view_append','after_host_refund','six_grade_discount_at_payment'] as $name) {
+            foreach (['clientarea_view_append','after_host_refund','six_grade_discount_at_payment',
+                'order_paid', 'after_order_refund', 'five_minute_cron'] as $name) {
                 $hook = ['module'=>'addon', 'plugin'=>'SixCustomerGrade', 'name'=>$name];
                 if (!\think\facade\Db::name('plugin_hook')->where($hook)->value('id')) {
                     \think\facade\Db::name('plugin_hook')->insert($hook + ['status'=>(int)$status]);
