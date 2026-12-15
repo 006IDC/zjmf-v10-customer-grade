@@ -14,6 +14,12 @@
       data: function () {
         return {
           tab:'grades', grades: [], loading: false, gradeError: '', competingProvider: '',
+          policy:{auto_enabled:0,renew_enabled:0,valid_days:0,tiers:[]},policyError:'',policySaving:false,
+          hosts:[],hostFilter:{client_id:null,product_id:null},hostTotal:0,hostPage:1,
+          selectedHosts:[],hostError:'',hostVisible:false,hostAction:true,hostSaving:false,
+          hostColumns:[{colKey:'selected',title:'选择',width:60},{colKey:'id',title:'实例 ID',width:90},
+            {colKey:'username',title:'客户',width:170},{colKey:'product_name',title:'商品',minWidth:180},
+            {colKey:'amount',title:'原金额 → 当前金额',width:180},{colKey:'enabled',title:'状态',width:90}],
           columns: [
             { colKey: 'id', title: 'ID', width: 80 },
             { colKey: 'name', title: '等级名称', width: 180 },
@@ -48,8 +54,34 @@
         },
         activeGrades: function () { return this.grades.filter(function (g) { return Number(g.status) === 1; }); }
       },
-      created: function () { this.loadGrades(); this.loadGroups(); },
+      created: function () { this.loadGrades(); this.loadGroups(); this.loadPolicy(); },
       methods: {
+        loadHosts: async function(page) {
+          this.hostError='';this.selectedHosts=[];
+          if(!Number(this.hostFilter.client_id)){this.hostError='请先输入客户 ID';return;}
+          try {var data=this.unwrap(await Axios.get('/customer_grade/renew-hosts',{params:{client_id:Number(this.hostFilter.client_id),product_id:Number(this.hostFilter.product_id)||0,page:page||1}}));
+            this.hosts=data.list||[];this.hostTotal=Number(data.count)||0;this.hostPage=page||1;}
+          catch(error){this.hostError=this.errorText(error,'实例查询失败');}
+        },
+        toggleHost: function(id) {id=Number(id);var index=this.selectedHosts.indexOf(id);if(index<0)this.selectedHosts.push(id);else this.selectedHosts.splice(index,1);},
+        confirmHosts: function(enable) {if(!this.selectedHosts.length)return;this.hostAction=!!enable;this.hostVisible=true;},
+        saveHosts: async function() {if(this.hostSaving)return;this.hostSaving=true;this.hostError='';
+          try {await Axios.post('/customer_grade/renew-hosts',{host_ids:this.selectedHosts,enable:this.hostAction?1:0});
+            this.hostVisible=false;this.message('success','实例续费设置已更新');await this.loadHosts(this.hostPage);}
+          catch(error){this.hostError=this.errorText(error,'实例设置失败');}
+          finally{this.hostSaving=false;}
+        },
+        loadPolicy: async function () {
+          try { this.policy=this.unwrap(await Axios.get('/customer_grade/policy')); }
+          catch(error){this.policyError=this.errorText(error,'自动等级设置加载失败');}
+        },
+        savePolicy: async function () {
+          if(this.policySaving)return;
+          this.policySaving=true;this.policyError='';
+          try {this.policy=this.unwrap(await Axios.put('/customer_grade/policy',this.policy));this.message('success','自动等级规则已保存');}
+          catch(error){this.policyError=this.errorText(error,'保存失败，请核对等级与金额');}
+          finally{this.policySaving=false;}
+        },
         message: function (type, text) {
           if (this.$message && typeof this.$message[type] === 'function') this.$message[type](text);
         },

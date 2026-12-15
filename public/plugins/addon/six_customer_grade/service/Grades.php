@@ -164,19 +164,23 @@ final class Grades
             return self::failure('客户不存在');
         }
         $grant = Db::name('addon_six_customer_grade_client')->where('client_id',$clientId)->find();
+        if ($grant && (int)$grant['expires_at']>0 && (int)$grant['expires_at']<=time()) $grant=null;
         $grade = $grant ? Db::name('addon_six_customer_grade')->where('id',$grant['grade_id'])->find() : null;
         return ['status'=>200,'msg'=>'success','data'=>[
             'client_id'=>$clientId,'grade_id'=>$grade ? (int)$grade['id'] : 0,
             'grade_name'=>$grade['name'] ?? '',
             'color'=>$grade['color']??'#2374c6','status'=>$grade?(int)$grade['status']:0,
+            'source'=>$grant['source']??'', 'expires_at'=>(int)($grant['expires_at']??0),
         ]];
     }
     public static function memberIds(int $gradeId,int $page): array
     {
         if ($gradeId<=0||!Db::name('addon_six_customer_grade')->where('id',$gradeId)->find())return self::failure('等级不存在');
-        $query=Db::name('addon_six_customer_grade_client')->where('grade_id',$gradeId);
+        $query=Db::name('addon_six_customer_grade_client')->where('grade_id',$gradeId)
+            ->whereRaw('(expires_at=0 OR expires_at>?)',[time()]);
         $count=(int)$query->count();
-        $ids=Db::name('addon_six_customer_grade_client')->where('grade_id',$gradeId)->order('client_id','asc')->page(max(1,min(10000,$page)),50)->column('client_id');
+        $ids=Db::name('addon_six_customer_grade_client')->where('grade_id',$gradeId)
+            ->whereRaw('(expires_at=0 OR expires_at>?)',[time()])->order('client_id','asc')->page(max(1,min(10000,$page)),50)->column('client_id');
         return ['status'=>200,'msg'=>'success','data'=>['ids'=>array_map('intval',$ids),'has_more'=>$page*50<$count,'page'=>$page]];
     }
 
@@ -189,7 +193,11 @@ final class Grades
             return self::failure('客户或启用中的等级不存在');
         }
         $now = time();
-        Db::execute('INSERT INTO '.Schema::table('addon_six_customer_grade_client').' (`client_id`,`grade_id`,`update_time`) VALUES (?,?,?) ON DUPLICATE KEY UPDATE `grade_id`=VALUES(`grade_id`),`update_time`=VALUES(`update_time`)', [$clientId,$gradeId,$now]);
+        $days=AutoGrade::policy()['valid_days'];
+        $expires=$days>0?$now+$days*86400:0;
+        Db::execute('INSERT INTO '.Schema::table('addon_six_customer_grade_client').' (`client_id`,`grade_id`,`update_time`,`source`,`expires_at`) VALUES (?,?,?,\'manual\',?) ON DUPLICATE KEY UPDATE `grade_id`=VALUES(`grade_id`),`update_time`=VALUES(`update_time`),`source`=\'manual\',`expires_at`=VALUES(`expires_at`)', [$clientId,$gradeId,$now,$expires]);
+        Db::name('addon_six_customer_grade_auto_block')->where('client_id',$clientId)->delete();
+        if (AutoGrade::policy()['renew_enabled']) AutoGrade::syncClientRenew($clientId);
         return ['status'=>200,'msg'=>'success','data'=>['client_id'=>$clientId,'grade_id'=>$gradeId]];
     }
 
@@ -199,6 +207,8 @@ final class Grades
             return self::failure('客户不存在');
         }
         Db::name('addon_six_customer_grade_client')->where('client_id',$clientId)->delete();
+        Db::execute('INSERT IGNORE INTO '.Schema::table('addon_six_customer_grade_auto_block').' (client_id) VALUES (?)',[$clientId]);
+        if (AutoGrade::policy()['renew_enabled']) AutoGrade::syncClientRenew($clientId);
         return ['status'=>200,'msg'=>'success','data'=>['client_id'=>$clientId,'grade_id'=>0]];
     }
 
@@ -212,9 +222,16 @@ final class Grades
         }
         return Db::transaction(static function () use ($ids,$gradeId) {
             if (Db::name('client')->whereIn('id',$ids)->count()!==count($ids)) return self::failure('所选客户有不存在的记录');
+            $days=AutoGrade::policy()['valid_days'];
             foreach ($ids as $id) {
-                if ($gradeId>0) Db::execute('INSERT INTO '.Schema::table('addon_six_customer_grade_client').' (`client_id`,`grade_id`,`update_time`) VALUES (?,?,?) ON DUPLICATE KEY UPDATE `grade_id`=VALUES(`grade_id`),`update_time`=VALUES(`update_time`)',[$id,$gradeId,time()]);
-                else Db::name('addon_six_customer_grade_client')->where('client_id',$id)->delete();
+                if ($gradeId>0) {
+                    Db::execute('INSERT INTO '.Schema::table('addon_six_customer_grade_client').' (`client_id`,`grade_id`,`update_time`,`source`,`expires_at`) VALUES (?,?,?,\'manual\',?) ON DUPLICATE KEY UPDATE `grade_id`=VALUES(`grade_id`),`update_time`=VALUES(`update_time`),`source`=\'manual\',`expires_at`=VALUES(`expires_at`)',[$id,$gradeId,time(),$days>0?time()+$days*86400:0]);
+                    Db::name('addon_six_customer_grade_auto_block')->where('client_id',$id)->delete();
+                } else {
+                    Db::name('addon_six_customer_grade_client')->where('client_id',$id)->delete();
+                    Db::execute('INSERT IGNORE INTO '.Schema::table('addon_six_customer_grade_auto_block').' (client_id) VALUES (?)',[$id]);
+                }
+                if (AutoGrade::policy()['renew_enabled']) AutoGrade::syncClientRenew($id);
             }
             return ['status'=>200,'msg'=>'success','data'=>['count'=>count($ids),'grade_id'=>$gradeId]];
         });
@@ -228,7 +245,7 @@ final class Grades
             ->join('addon_six_customer_grade_product p','p.grade_id=g.id')
             ->field('g.id grade_id,g.name,p.discount_percent,p.discount_type,p.fixed_discount')
             ->where('a.client_id',$clientId)->where('p.product_id',$productId)
-            ->where('g.status',1)->find();
+            ->where('g.status',1)->whereRaw('(a.expires_at=0 OR a.expires_at>?)',[time()])->find();
         if($specific)return $specific;
         $product=Db::name('product')->where('id',$productId)->where('hidden',0)->find();
         if(!$product||!empty($product['product_id'])||(int)($product['product_group_id']??0)<=0)return null;
@@ -239,7 +256,7 @@ final class Grades
             ->join('addon_six_customer_grade_group p','p.grade_id=g.id')
             ->field('g.id grade_id,g.name,p.discount_percent,p.discount_type,p.fixed_discount')
             ->where('a.client_id',$clientId)->where('p.group_id',(int)$product['product_group_id'])
-            ->where('g.status',1)->find();
+            ->where('g.status',1)->whereRaw('(a.expires_at=0 OR a.expires_at>?)',[time()])->find();
     }
 
     private static function quoteOptions(array $entry): ?array
@@ -276,8 +293,11 @@ final class Grades
         // owns a new host purchase and must not claim those scenes.
         // V10 supplies the beneficiary in the pricing event. Checkout ownership
         // is enforced separately in before() and after().
-        if (($event['scene'] ?? '') !== 'host'
-            || !isset($event['amount']) || !is_numeric($event['amount'])
+        $scene=$event['scene']??'';
+        if ($scene!=='host' && !($scene==='renew' && AutoGrade::policy()['renew_enabled']))
+            return self::failure('not applicable');
+        if (
+            !isset($event['amount']) || !is_numeric($event['amount'])
             || (float)$event['amount'] <= 0) return self::failure('not applicable');
         $grade = self::eligible($clientId,$productId);
         if (!$grade) return self::failure('not applicable');

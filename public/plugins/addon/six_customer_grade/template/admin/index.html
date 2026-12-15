@@ -34,6 +34,34 @@
         <t-table row-key="id" :data="productGroups" :columns="matrixColumns" :loading="loading" hover bordered></t-table>
         <p style="margin:12px 0;color:var(--td-text-color-secondary)">仅显示公开分组。有修改权限时，点击单元格即可编辑对应规则。</p>
       </t-tab-panel>
+      <t-tab-panel value="policy" label="自动等级与续费">
+        <t-alert message="自动等级按 V10 已付款新购、续费和升级订单的净实付累计判断，已完成退款会扣回。手动授予的等级始终优先。"></t-alert>
+        <p v-if="policyError" role="alert">{{policyError}}</p>
+        <t-form label-width="160px" style="max-width:720px;margin:20px 0">
+          <t-form-item label="自动升降级"><t-switch v-model="policy.auto_enabled" :custom-value="[1,0]" :disabled="!$checkPermission('auth_six_customer_grade_policy')"></t-switch></t-form-item>
+          <t-form-item label="续费折扣"><t-switch v-model="policy.renew_enabled" :custom-value="[1,0]" :disabled="!$checkPermission('auth_six_customer_grade_policy')"></t-switch><span style="margin-left:12px">启用后复用等级商品或分组折扣，仅计 V10 普通续费报价</span></t-form-item>
+          <t-form-item label="等级有效天数"><t-input-number v-model="policy.valid_days" :min="0" :max="3650" :decimal-places="0" :disabled="!$checkPermission('auth_six_customer_grade_policy')"></t-input-number><span style="margin-left:12px">0 表示不设到期日</span></t-form-item>
+          <t-form-item label="消费门槛"><p>从低到高设置，客户净消费满足最高门槛时使用对应等级。付款与完成退款后会重新计算。</p></t-form-item>
+          <t-form-item v-for="(tier,index) in policy.tiers" :key="index" :label="'门槛 '+(index+1)">
+            <t-select v-model="tier.grade_id" style="width:200px" :disabled="!$checkPermission('auth_six_customer_grade_policy')"><t-option v-for="grade in activeGrades" :key="grade.id" :value="Number(grade.id)" :label="grade.name"></t-option></t-select>
+            <t-input v-model="tier.threshold" style="width:170px;margin:0 12px" placeholder="净消费金额（元）" :disabled="!$checkPermission('auth_six_customer_grade_policy')"></t-input>
+            <t-button theme="default" variant="text" @click="policy.tiers.splice(index,1)" v-permission="'auth_six_customer_grade_policy'">移除</t-button>
+          </t-form-item>
+          <t-form-item><t-button @click="policy.tiers.push({grade_id:null,threshold:''})" v-permission="'auth_six_customer_grade_policy'">添加门槛</t-button></t-form-item>
+          <t-form-item><t-button theme="primary" :loading="policySaving" @click="savePolicy" v-permission="'auth_six_customer_grade_policy'">保存规则</t-button></t-form-item>
+        </t-form>
+        <t-divider>存量实例续费</t-divider>
+        <p>按客户查看已有实例，勾选后开启等级续费。会保存原续费金额，关闭时恢复；新购实例在付款后自动处理。</p>
+        <t-space break-line align="center"><t-input-number v-model="hostFilter.client_id" :min="1" :decimal-places="0" placeholder="客户 ID"></t-input-number><t-input-number v-model="hostFilter.product_id" :min="0" :decimal-places="0" placeholder="商品 ID（可选）"></t-input-number><t-button @click="loadHosts(1)">查询实例</t-button></t-space>
+        <p v-if="hostError" role="alert" style="color:var(--td-error-color)">{{hostError}}</p>
+        <t-table v-if="hosts.length" row-key="id" :data="hosts" :columns="hostColumns" style="margin-top:16px">
+          <template #selected="{row}"><t-checkbox :checked="selectedHosts.includes(Number(row.id))" @change="toggleHost(row.id)"></t-checkbox></template>
+          <template #amount="{row}">{{row.original_amount===null ? row.renew_amount : row.original_amount}} → {{row.renew_amount}}</template>
+          <template #enabled="{row}">{{row.original_amount===null ? '未启用' : '已启用'}}</template>
+        </t-table>
+        <t-space style="margin-top:12px"><t-button :disabled="!selectedHosts.length" @click="confirmHosts(true)" v-permission="'auth_six_customer_grade_policy'">开启所选</t-button><t-button :disabled="!selectedHosts.length" @click="confirmHosts(false)" v-permission="'auth_six_customer_grade_policy'">关闭并恢复所选</t-button></t-space>
+        <t-space style="margin-top:12px"><t-button :disabled="hostPage<=1" @click="loadHosts(hostPage-1)">上一页</t-button><span>第 {{hostPage}} 页，共 {{hostTotal}} 个</span><t-button :disabled="hostPage*20>=hostTotal" @click="loadHosts(hostPage+1)">下一页</t-button></t-space>
+      </t-tab-panel>
       <t-tab-panel value="members" label="等级客户">
         <t-select v-model="memberGradeId" @change="loadMembers(1)" placeholder="选择等级" style="width:230px"><t-option v-for="grade in grades" :key="grade.id" :value="Number(grade.id)" :label="grade.name"></t-option></t-select>
         <t-button :loading="membersLoading" @click="loadMembers(1)">查看客户</t-button>
@@ -59,7 +87,7 @@
       </t-space>
       <p v-if="clientError" style="margin:12px 0;color:var(--td-error-color)" role="alert">{{clientError}}</p>
       <div v-if="client" style="margin-top:16px">
-        <p>客户 #{{client.client_id}}：{{client.grade_id ? (client.grade_name || ('等级 #' + client.grade_id)) : '尚未授予等级'}}</p>
+        <p>客户 #{{client.client_id}}：{{client.grade_id ? (client.grade_name || ('等级 #' + client.grade_id)) : '尚未授予等级'}}　<span v-if="client.grade_id">{{client.source==='auto'?'自动':'手动'}}　{{client.expires_at ? ('有效至 '+new Date(client.expires_at*1000).toLocaleDateString()) : '长期有效'}}</span></p>
         <t-space break-line align="center" style="margin:8px 0">
           <t-select v-model="selectedGradeId" placeholder="选择使用中的等级" style="width:240px">
             <t-option v-for="grade in activeGrades" :key="grade.id" :value="Number(grade.id)" :label="grade.name"></t-option>
@@ -80,6 +108,10 @@
      </t-tabs>
     </t-card>
 
+    <t-dialog :visible.sync="hostVisible" :header="hostAction ? '确认开启等级续费' : '确认恢复原续费金额'" width="520px" :close-on-overlay-click="false">
+      <p>将处理实例 #{{selectedHosts.join('、')}}。开启后续费报价按当前等级计算，关闭后恢复保存的原金额。</p>
+      <template #footer><t-button @click="hostVisible=false">取消</t-button><t-button theme="primary" :loading="hostSaving" @click="saveHosts">确认</t-button></template>
+    </t-dialog>
     <t-dialog :visible.sync="batchVisible" header="确认批量调整等级" :close-on-overlay-click="false" :close-on-esc-keydown="!batchSaving" :close-btn="!batchSaving" width="520px">
       <div v-if="batchPlan">
         <p>将对 {{batchPlan.ids.length}} 位客户{{batchPlan.action}}。原有等级将被替换或撤销。</p>

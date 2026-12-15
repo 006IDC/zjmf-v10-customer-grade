@@ -72,5 +72,41 @@ final class Schema
         $productColumns = array_column(Db::query('SHOW COLUMNS FROM '.self::table('addon_six_customer_grade_product')), 'Field');
         if (!in_array('discount_type',$productColumns,true)) Db::execute('ALTER TABLE '.self::table('addon_six_customer_grade_product')." ADD COLUMN `discount_type` varchar(8) NOT NULL DEFAULT 'percent'");
         if (!in_array('fixed_discount',$productColumns,true)) Db::execute('ALTER TABLE '.self::table('addon_six_customer_grade_product')." ADD COLUMN `fixed_discount` decimal(12,2) NOT NULL DEFAULT 0");
+        $clientColumns = array_column(Db::query('SHOW COLUMNS FROM '.self::table('addon_six_customer_grade_client')), 'Field');
+        if (!in_array('source',$clientColumns,true)) Db::execute('ALTER TABLE '.self::table('addon_six_customer_grade_client')." ADD COLUMN `source` varchar(8) NOT NULL DEFAULT 'manual'");
+        if (!in_array('expires_at',$clientColumns,true)) Db::execute('ALTER TABLE '.self::table('addon_six_customer_grade_client')." ADD COLUMN `expires_at` int unsigned NOT NULL DEFAULT 0");
+        Db::execute('CREATE TABLE IF NOT EXISTS '.self::table('addon_six_customer_grade_policy')." (
+            `id` tinyint unsigned NOT NULL PRIMARY KEY,
+            `auto_enabled` tinyint unsigned NOT NULL DEFAULT 0,
+            `renew_enabled` tinyint unsigned NOT NULL DEFAULT 0,
+            `valid_days` smallint unsigned NOT NULL DEFAULT 0,
+            `updated_at` int unsigned NOT NULL DEFAULT 0,
+            `auto_cursor` int unsigned NOT NULL DEFAULT 0
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        $policyColumns=array_column(Db::query('SHOW COLUMNS FROM '.self::table('addon_six_customer_grade_policy')), 'Field');
+        if (!in_array('auto_cursor',$policyColumns,true)) Db::execute('ALTER TABLE '.self::table('addon_six_customer_grade_policy')." ADD COLUMN `auto_cursor` int unsigned NOT NULL DEFAULT 0");
+        Db::execute('CREATE TABLE IF NOT EXISTS '.self::table('addon_six_customer_grade_renew_host')." (
+            `host_id` int unsigned NOT NULL PRIMARY KEY,
+            `previous_flag` tinyint unsigned NOT NULL DEFAULT 0,
+            `enabled_at` int unsigned NOT NULL,
+            `original_amount` decimal(18,2) NOT NULL DEFAULT 0,
+            `applied_amount` decimal(18,2) NOT NULL DEFAULT 0,
+            `previous_applied_amount` decimal(18,2) NOT NULL DEFAULT 0
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        $renewColumns=array_column(Db::query('SHOW COLUMNS FROM '.self::table('addon_six_customer_grade_renew_host')), 'Field');
+        if (!in_array('original_amount',$renewColumns,true)) Db::execute('ALTER TABLE '.self::table('addon_six_customer_grade_renew_host')." ADD COLUMN `original_amount` decimal(18,2) NOT NULL DEFAULT 0");
+        if (!in_array('applied_amount',$renewColumns,true)) Db::execute('ALTER TABLE '.self::table('addon_six_customer_grade_renew_host')." ADD COLUMN `applied_amount` decimal(18,2) NOT NULL DEFAULT 0");
+        if (!in_array('previous_applied_amount',$renewColumns,true)) Db::execute('ALTER TABLE '.self::table('addon_six_customer_grade_renew_host')." ADD COLUMN `previous_applied_amount` decimal(18,2) NOT NULL DEFAULT 0");
+        Db::execute('CREATE TABLE IF NOT EXISTS '.self::table('addon_six_customer_grade_tier')." (
+            `grade_id` int unsigned NOT NULL PRIMARY KEY,
+            `threshold` decimal(14,2) NOT NULL DEFAULT 0
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        Db::execute('CREATE TABLE IF NOT EXISTS '.self::table('addon_six_customer_grade_auto_event')." (
+            `order_id` int unsigned NOT NULL PRIMARY KEY,
+            `handled_at` int unsigned NOT NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        Db::execute('CREATE TABLE IF NOT EXISTS '.self::table('addon_six_customer_grade_auto_block')." (
+            `client_id` int unsigned NOT NULL PRIMARY KEY
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
     }
 }

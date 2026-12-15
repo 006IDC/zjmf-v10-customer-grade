@@ -1,0 +1,267 @@
+<?php
+namespace addon\six_customer_grade\service;
+
+use think\facade\Db;
+
+final class AutoGrade
+{
+    public static function policy(): array
+    {
+        $row=Db::name('addon_six_customer_grade_policy')->where('id',1)->find() ?: [];
+        return ['auto_enabled'=>(int)($row['auto_enabled']??0), 'renew_enabled'=>(int)($row['renew_enabled']??0),
+            'valid_days'=>(int)($row['valid_days']??0),
+            'tiers'=>Db::name('addon_six_customer_grade_tier')->order('threshold','asc')->select()->toArray()];
+    }
+
+    public static function save(array $input): array
+    {
+        foreach (['auto_enabled','renew_enabled'] as $flag) {
+            if (!in_array($input[$flag]??null,[0,1,'0','1'],true)) return ['status'=>400,'msg'=>'开关值无效'];
+        }
+        $days=$input['valid_days']??null;
+        if (!ctype_digit((string)$days) || (int)$days>3650) return ['status'=>400,'msg'=>'有效期须为 0 至 3650 天'];
+        $tiers=$input['tiers']??null;
+        if (!is_array($tiers) || count($tiers)>100) return ['status'=>400,'msg'=>'门槛格式无效'];
+        $clean=[];
+        $thresholds=[];
+        foreach ($tiers as $tier) {
+            $id=$tier['grade_id']??null;$amount=$tier['threshold']??null;
+            if (!ctype_digit((string)$id) || (int)$id<1 || isset($clean[$id]) ||
+                !is_string($amount) || !preg_match('/^\d{1,12}(?:\.\d{1,2})?$/D',$amount) ||
+                bccomp($amount,'0',2)<=0 || isset($thresholds[bcadd($amount,'0',2)]) ||
+                !Db::name('addon_six_customer_grade')->where('id',$id)->find()) return ['status'=>400,'msg'=>'等级门槛无效或重复'];
+            $clean[(int)$id]=$amount;
+            $thresholds[bcadd($amount,'0',2)]=true;
+        }
+        if ((int)$input['auto_enabled'] && !$clean) return ['status'=>400,'msg'=>'请先配置至少一个消费门槛'];
+        if (!(int)$input['renew_enabled'] && !self::restoreAll())
+            return ['status'=>400,'msg'=>'有实例续费金额已被外部修改，请先核对，不能关闭续费折扣'];
+        Db::transaction(static function () use ($input,$days,$clean) {
+            Db::execute('INSERT INTO '.Schema::table('addon_six_customer_grade_policy').
+                ' (id,auto_enabled,renew_enabled,valid_days,updated_at,auto_cursor) VALUES (1,?,?,?,?,0) ON DUPLICATE KEY UPDATE auto_enabled=VALUES(auto_enabled),renew_enabled=VALUES(renew_enabled),valid_days=VALUES(valid_days),updated_at=VALUES(updated_at),auto_cursor=0',
+                [(int)$input['auto_enabled'],(int)$input['renew_enabled'],(int)$days,time()]);
+            Db::name('addon_six_customer_grade_tier')->where('grade_id','>',0)->delete();
+            foreach ($clean as $id=>$amount) Db::name('addon_six_customer_grade_tier')->insert(['grade_id'=>$id,'threshold'=>$amount]);
+        });
+        if ((int)$input['renew_enabled']) {
+            foreach (Db::name('addon_six_customer_grade_renew_host')->alias('rh')
+                ->join('host h','h.id=rh.host_id')->distinct(true)->column('h.client_id') as $clientId)
+                self::syncClientRenew((int)$clientId);
+        }
+        return ['status'=>200,'msg'=>'success','data'=>self::policy()];
+    }
+
+    public static function netSpend(int $clientId): string
+    {
+        $orders=Db::name('order')->where('client_id',$clientId)->whereIn('status',['Paid','Refunded'])
+            ->where('pay_time','>',0)->whereIn('type',['new','renew','upgrade'])->field('id,amount')->select()->toArray();
+        $total='0.00';
+        foreach ($orders as $order) {
+            $refunds=Db::name('refund_record')->where('order_id',$order['id'])->where('status','Refunded')
+                ->where('refund_type','order')->field('amount,refund_credit,refund_gateway')->select()->toArray();
+            $returned='0.00';
+            foreach ($refunds as $refund) {
+                $actual=bcadd((string)$refund['refund_credit'],(string)$refund['refund_gateway'],2);
+                if (bccomp($actual,'0',2)<=0) $actual=(string)$refund['amount'];
+                $returned=bcadd($returned,$actual,2);
+            }
+            $paid=(string)$order['amount'];
+            $net=bccomp($paid,$returned,2)>0?bcsub($paid,$returned,2):'0.00';
+            $total=bcadd($total,$net,2);
+        }
+        return $total;
+    }
+
+    public static function refresh(int $clientId, bool $paymentEvent=false): void
+    {
+        if ($clientId<1) return;
+        $policy=self::policy();
+        if (!$policy['auto_enabled']) return;
+        Db::transaction(static function () use ($clientId,$policy,$paymentEvent) {
+            if (!Db::name('client')->where('id',$clientId)->lock(true)->find()) return;
+            if (!$paymentEvent && Db::name('addon_six_customer_grade_auto_block')->where('client_id',$clientId)->find()) return;
+            if ($paymentEvent) Db::name('addon_six_customer_grade_auto_block')->where('client_id',$clientId)->delete();
+            $grant=Db::name('addon_six_customer_grade_client')->where('client_id',$clientId)->lock(true)->find();
+            // The scheduled scan may backfill a new policy, but cannot silently renew an expired grant.
+            if ($grant && (int)$grant['expires_at']>0 && (int)$grant['expires_at']<=time() && !$paymentEvent) return;
+            if ($grant && $grant['source']!=='auto' && ((int)$grant['expires_at']===0 || (int)$grant['expires_at']>time())) return;
+            $net=self::netSpend($clientId);
+            $best=0;$highest='0.00';
+            foreach ($policy['tiers'] as $tier) {
+                if (bccomp($net,(string)$tier['threshold'],2)>=0 &&
+                    bccomp((string)$tier['threshold'],$highest,2)>=0 &&
+                    Db::name('addon_six_customer_grade')->where('id',$tier['grade_id'])->where('status',1)->find()) {
+                    $best=(int)$tier['grade_id'];$highest=(string)$tier['threshold'];
+                }
+            }
+            if (!$best) {
+                if ($grant) Db::name('addon_six_customer_grade_client')->where('client_id',$clientId)->where('source','auto')->delete();
+                return;
+            }
+            $expires=$policy['valid_days']>0?time()+$policy['valid_days']*86400:0;
+            if ($grant && (int)$grant['grade_id']===$best && ((int)$grant['expires_at']===0 || (int)$grant['expires_at']>time()) && !$paymentEvent) return;
+            Db::execute('INSERT INTO '.Schema::table('addon_six_customer_grade_client').
+                ' (client_id,grade_id,update_time,source,expires_at) VALUES (?,?,?,\'auto\',?) ON DUPLICATE KEY UPDATE grade_id=VALUES(grade_id),update_time=VALUES(update_time),source=VALUES(source),expires_at=VALUES(expires_at)',
+                [$clientId,$best,time(),$expires]);
+        });
+        if ($policy['renew_enabled']) self::syncClientRenew($clientId);
+    }
+
+    public static function onOrder(array $event, bool $payment=true): void
+    {
+        $id=(int)($event['id']??0);
+        $clientId=$id>0?(int)Db::name('order')->where('id',$id)->value('client_id'):0;
+        if ($clientId && $payment) {
+            Db::transaction(static function () use ($id,$clientId) {
+                $new=Db::execute('INSERT IGNORE INTO '.Schema::table('addon_six_customer_grade_auto_event').
+                    ' (order_id,handled_at) VALUES (?,?)',[$id,time()]);
+                if ($new) self::refresh($clientId,true);
+            });
+        } elseif ($clientId) self::refresh($clientId,false);
+        if ($clientId && self::policy()['renew_enabled']) {
+            $hosts=Db::name('order_item')->where('order_id',$id)->where('type','host')->column('host_id');
+            foreach ($hosts as $hostId) {
+                try { self::enableRenewHosts([(int)$hostId],$clientId); }
+                catch (\InvalidArgumentException $ignored) { /* Other host types have no renewal price. */ }
+            }
+        }
+    }
+
+    public static function hosts(int $clientId=0,int $productId=0,int $page=1): array
+    {
+        $query=Db::name('host')->alias('h')->join('client c','c.id=h.client_id')
+            ->join('product p','p.id=h.product_id')
+            ->whereIn('h.billing_cycle',['recurring_prepayment','recurring_postpaid']);
+        if ($clientId>0) $query->where('h.client_id',$clientId);
+        if ($productId>0) $query->where('h.product_id',$productId);
+        $count=(clone $query)->count();
+        return ['list'=>$query->leftJoin('addon_six_customer_grade_renew_host rh','rh.host_id=h.id')
+            ->field('h.id,h.client_id,c.username,h.product_id,p.name AS product_name,h.billing_cycle,h.renew_amount,h.discount_renew_price,h.renew_use_current_client_level,rh.original_amount,rh.applied_amount')
+            ->order('h.id','desc')->page(max(1,min($page,10000)),20)->select()->toArray(),'count'=>$count];
+    }
+
+    public static function enableRenewHosts(array $ids,int $clientId=0,bool $enable=true): array
+    {
+        if ($enable && !self::policy()['renew_enabled']) return ['status'=>400,'msg'=>'请先启用续费折扣'];
+        if (!$ids || count($ids)>100 || count($ids)!==count(array_unique($ids))) return ['status'=>400,'msg'=>'选择 1 至 100 个不同实例'];
+        $changed=0;
+        Db::transaction(static function () use ($ids,$clientId,$enable,&$changed) {
+            foreach ($ids as $id) {
+                if (!is_int($id) || $id<1) throw new \InvalidArgumentException('实例编号无效');
+                $host=Db::name('host')->where('id',$id)->lock(true)->find();
+                if (!$host || ($clientId>0 && (int)$host['client_id']!==$clientId)
+                    || !in_array($host['billing_cycle'],['recurring_prepayment','recurring_postpaid'],true)) {
+                    throw new \InvalidArgumentException('实例不存在、客户不符或不支持普通续费');
+                }
+                $tracked=Db::name('addon_six_customer_grade_renew_host')->where('host_id',$id)->find();
+                if ($enable) {
+                    if (!$tracked && (bccomp((string)$host['renew_amount'],(string)$host['base_renew_amount'],2)!==0
+                        || bccomp((string)$host['discount_renew_price'],'0',2)>0))
+                        throw new \InvalidArgumentException('实例续费金额已被人工或其他优惠调整，不能自动叠加');
+                    if ($tracked && bccomp((string)$host['renew_amount'],(string)$tracked['applied_amount'],2)!==0)
+                        throw new \InvalidArgumentException('实例续费金额已被外部调整，请先核对后再处理');
+                    $quote=Grades::quote(['client_id'=>(int)$host['client_id'],'product_id'=>(int)$host['product_id'],
+                        'scene'=>'renew','amount'=>(string)$host['renew_amount']]);
+                    if (($quote['status']??0)!==200) throw new \InvalidArgumentException('该实例当前没有可用等级续费规则');
+                }
+                if (!$enable && !$tracked) throw new \InvalidArgumentException('实例并非由本插件开启，不能还原');
+                if (!$enable && bccomp((string)$host['renew_amount'],(string)$tracked['applied_amount'],2)!==0)
+                    throw new \InvalidArgumentException('实例续费金额已被外部调整，不能自动还原');
+                if ($enable && !$tracked) {
+                    Db::name('addon_six_customer_grade_renew_host')->insert([
+                        'host_id'=>$id,'previous_flag'=>(int)$host['renew_use_current_client_level'],'enabled_at'=>time(),
+                        'original_amount'=>$host['renew_amount'],'applied_amount'=>$host['renew_amount'],
+                        'previous_applied_amount'=>$host['renew_amount']]);
+                    $changed++;
+                }
+                if ($enable) {
+                    // V10's renewal model only recognises its proprietary grade addon. It
+                    // reads host.renew_amount for the active cycle, so calculate once from
+                    // the saved original amount and keep that amount for exact reversal.
+                    $base=$tracked ? (string)$tracked['original_amount'] : (string)$host['renew_amount'];
+                    $actual=Grades::quote(['client_id'=>(int)$host['client_id'],'product_id'=>(int)$host['product_id'],
+                        'scene'=>'renew','amount'=>$base]);
+                    $discount=(string)($actual['data']['discount']??'0.00');
+                    $price=bcsub($base,$discount,2);
+                    Db::name('host')->where('id',$id)->update(['renew_amount'=>$price]);
+                    Db::name('addon_six_customer_grade_renew_host')->where('host_id',$id)->update([
+                        'previous_applied_amount'=>$host['renew_amount'],'applied_amount'=>$price]);
+                } elseif (!$enable) {
+                    Db::name('host')->where('id',$id)->update(['renew_amount'=>$tracked['original_amount'],
+                        'renew_use_current_client_level'=>$tracked['previous_flag']]);
+                    Db::name('addon_six_customer_grade_renew_host')->where('host_id',$id)->delete();
+                    $changed++;
+                }
+            }
+        });
+        return ['status'=>200,'msg'=>'success','data'=>['checked'=>count($ids),'changed'=>$changed]];
+    }
+
+    public static function syncClientRenew(int $clientId): void
+    {
+        $ids=Db::name('addon_six_customer_grade_renew_host')->alias('rh')
+            ->join('host h','h.id=rh.host_id')->where('h.client_id',$clientId)->column('rh.host_id');
+        foreach ($ids as $id) {
+            $tracked=Db::name('addon_six_customer_grade_renew_host')->where('host_id',$id)->find();
+            $host=Db::name('host')->where('id',$id)->find();
+            if (!$tracked || !$host) continue;
+            if (bccomp((string)$host['renew_amount'],(string)$tracked['applied_amount'],2)!==0) continue;
+            $base=(string)$tracked['original_amount'];
+            $quote=Grades::quote(['client_id'=>$clientId,'product_id'=>(int)$host['product_id'],
+                'scene'=>'renew','amount'=>$base]);
+            $discount=(string)($quote['data']['discount']??'0.00');
+            $price=bcsub($base,$discount,2);
+            if (bccomp($price,(string)$tracked['applied_amount'],2)===0) continue;
+            Db::name('host')->where('id',$id)->update(['renew_amount'=>$price]);
+            Db::name('addon_six_customer_grade_renew_host')->where('host_id',$id)->update([
+                'previous_applied_amount'=>$tracked['applied_amount'],'applied_amount'=>$price]);
+        }
+    }
+
+    public static function preserveNativeRenewal($host): void
+    {
+        $data=$host->getData();
+        $id=(int)($data['id']??0);
+        if ($id<1) return;
+        $tracked=Db::name('addon_six_customer_grade_renew_host')->where('host_id',$id)->find();
+        if (!$tracked) return;
+        $changed=$host->getChangedData();
+        $origin=$host->getOrigin();
+        if (!array_key_exists('renew_amount',$changed) || !array_key_exists('due_time',$changed)) return;
+        if (!isset($origin['due_time'],$origin['renew_amount'],$origin['billing_cycle_name'],$data['billing_cycle_name'])) return;
+        if ((int)$changed['due_time'] <= (int)$origin['due_time']) return;
+        if ((string)$data['billing_cycle_name'] !== (string)$origin['billing_cycle_name']) {
+            // Native renewal selected a different cycle. Its new amount is a
+            // separate price, so the saved old-cycle base must never restore it.
+            Db::name('addon_six_customer_grade_renew_host')->where('host_id',$id)->delete();
+            return;
+        }
+        if (bccomp((string)$origin['renew_amount'],(string)$tracked['applied_amount'],2)!==0
+            || bccomp((string)$changed['renew_amount'],(string)$tracked['previous_applied_amount'],2)!==0) return;
+        $host->renew_amount=$tracked['applied_amount'];
+    }
+
+    public static function restoreAll(): bool
+    {
+        $ids=Db::name('addon_six_customer_grade_renew_host')->column('host_id');
+        foreach ($ids as $id) {
+            $tracked=Db::name('addon_six_customer_grade_renew_host')->where('host_id',$id)->find();
+            $host=Db::name('host')->where('id',$id)->find();
+            if ($host && $tracked && bccomp((string)$host['renew_amount'],(string)$tracked['applied_amount'],2)!==0)
+                return false;
+        }
+        foreach ($ids as $id) self::enableRenewHosts([(int)$id],0,false);
+        return true;
+    }
+
+    public static function expire(): void
+    {
+        if (!self::policy()['auto_enabled']) return;
+        $cursor=(int)Db::name('addon_six_customer_grade_policy')->where('id',1)->value('auto_cursor');
+        $clients=Db::name('client')->where('id','>',$cursor)->order('id','asc')->limit(100)->column('id');
+        foreach ($clients as $id) self::refresh((int)$id);
+        Db::name('addon_six_customer_grade_policy')->where('id',1)
+            ->update(['auto_cursor'=>$clients ? (int)end($clients) : 0]);
+    }
+}
+

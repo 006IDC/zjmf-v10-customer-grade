@@ -12,6 +12,7 @@ namespace think\facade {
         private $name; private $providers=[]; private $productId=0; private $clientId=0; private $group=false;
         public function __construct($name) { $this->name=$name; }
         public function lock($enabled) { return $this; }
+        public function whereRaw($sql,$params=[]) { return $this; }
         public function column($key) { return [2]; }
         public function update($values) {
             if ($this->name!=='addon_six_customer_grade' || array_diff(array_keys($values),['status','update_time'])) {
@@ -72,6 +73,9 @@ namespace app\common\model {
                 'price_total'=>(string)(100*$qty-(float)$gradeTotal)]];
         }
     }
+}
+namespace addon\six_customer_grade\service {
+    final class AutoGrade { public static function policy(): array { return ['renew_enabled'=>0]; } }
 }
 namespace {
     function get_client_id() { return 7; }
