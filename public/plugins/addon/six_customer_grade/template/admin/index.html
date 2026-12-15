@@ -1,24 +1,15 @@
-<style>
-  [v-cloak] { display: none !important; }
-  .customer-grade .grade-toolbar, .customer-grade .grade-actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
-  .customer-grade .grade-card { margin-bottom: 16px; }
-  .customer-grade .grade-form-row { display: flex; gap: 12px; align-items: center; margin-bottom: 12px; }
-  .customer-grade .grade-form-row > label { min-width: 110px; }
-  .customer-grade .grade-search-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0 12px 122px; }
-  .customer-grade .grade-product-block { border-bottom: 1px solid #eee; margin-bottom: 12px; }
-  .customer-grade .grade-feedback { margin: 12px 0; }
-  .customer-grade .grade-help { color: #666; margin: 8px 0 16px; }
-</style>
 <div id="content" class="customer-grade" v-cloak>
   <com-config>
-    <t-card class="grade-card" title="用户等级">
-      <p class="grade-help">为指定商品设置等级减免比例，并按已知客户 ID 授予等级。10 表示减免 10%；停用等级后，该等级优惠不再使用。</p>
-      <p v-if="competingProvider" class="grade-feedback" role="alert">已启用另一等级折扣提供者 {{competingProvider}}。本插件暂停新分配与报价减免，现有等级及客户分配保留。若要改用本插件，请先在原生应用列表停用另一等级插件，再返回这里点「刷新」，确认提示消失，并用测试客户核对报价后继续分配。不要同时启用两套等级折扣。</p>
-      <div class="grade-toolbar">
+    <t-card class="list-card-container">
+     <t-tabs v-model="tab">
+      <t-tab-panel value="grades" label="等级规则">
+      <t-alert style="margin:16px 0" message="为指定商品设置等级减免比例，并按已知客户 ID 授予等级。10 表示减免 10%；停用等级后，该等级优惠不再使用。"></t-alert>
+      <p v-if="competingProvider" style="margin:12px 0;color:var(--td-error-color)" role="alert">已启用另一等级折扣提供者 {{competingProvider}}。本插件暂停新分配与报价减免，现有等级及客户分配保留。若要改用本插件，请先在原生应用列表停用另一等级插件，再返回这里点「刷新」，确认提示消失，并用测试客户核对报价后继续分配。不要同时启用两套等级折扣。</p>
+      <t-space break-line align="center" style="margin:8px 0">
         <t-button theme="primary" @click="openCreate" v-permission="'auth_six_customer_grade_create'">新建等级</t-button>
         <t-button theme="default" :loading="loading" @click="loadGrades">刷新</t-button>
-      </div>
-      <p v-if="gradeError" class="grade-feedback" role="alert">{{gradeError}}</p>
+      </t-space>
+      <p v-if="gradeError" style="margin:12px 0;color:var(--td-error-color)" role="alert">{{gradeError}}</p>
       <t-table row-key="id" :data="grades" :columns="columns" :loading="loading" size="medium" hover>
         <template #status="{row}">
           <t-tag :theme="Number(row.status) === 1 ? 'success' : 'default'" variant="light">{{Number(row.status) === 1 ? '使用中' : '已停用'}}</t-tag>
@@ -28,64 +19,65 @@
           <span v-else>{{productSummary(row.products)}}</span>
         </template>
         <template #op="{row}">
-          <div class="grade-actions">
+          <t-space break-line align="center" style="margin:8px 0">
             <t-button size="small" theme="default" variant="text" @click="openEdit(row)" v-permission="'auth_six_customer_grade_update'">编辑</t-button>
             <t-button size="small" :theme="Number(row.status) === 1 ? 'danger' : 'default'" variant="text" @click="confirmToggle(row)" v-permission="'auth_six_customer_grade_update'">{{Number(row.status) === 1 ? '停用' : '启用'}}</t-button>
-          </div>
+          </t-space>
         </template>
       </t-table>
-      <p v-if="!loading && !gradeError && grades.length === 0" role="status">暂无等级。先新建等级，再指定商品及优惠。</p>
-    </t-card>
 
-    <t-card class="grade-card" title="客户等级">
-      <p class="grade-help">可按姓名搜索客户后选择，或输入已知客户 ID。选择后会按 ID 回读当前等级；授予和撤销只影响这位客户。</p>
-      <div class="grade-toolbar">
+      </t-tab-panel>
+      <t-tab-panel value="customers" label="客户等级">
+      <t-alert style="margin:16px 0" message="可按姓名搜索客户后选择，或输入已知客户 ID。选择后会按 ID 回读当前等级；授予和撤销只影响这位客户。"></t-alert>
+      <t-space break-line align="center" style="margin:8px 0">
         <t-input v-model="clientKeyword" @input="invalidateClientSearch" @clear="invalidateClientSearch" placeholder="输入客户姓名关键词" clearable style="max-width:260px" aria-label="客户姓名关键词"></t-input>
         <t-button theme="default" :loading="clientSearchLoading" :disabled="!clientKeyword.trim()" @click="searchClients">搜索客户</t-button>
-        <t-select v-if="clientResults.length" v-model="selectedClientSearchId" filterable clearable placeholder="选择搜索结果（姓名与 ID）" style="min-width:280px" @change="chooseClient">
+        <t-select v-if="clientResults.length" v-model="selectedClientSearchId" filterable clearable placeholder="选择搜索结果（姓名与 ID）" style="width:280px" @change="chooseClient">
           <t-option v-for="item in clientResults" :key="item.id" :value="item.id" :label="item.label"></t-option>
         </t-select>
-      </div>
-      <p v-if="clientSearchError" class="grade-feedback" role="alert">{{clientSearchError}}</p>
-      <div class="grade-toolbar">
+      </t-space>
+      <p v-if="clientSearchError" style="margin:12px 0;color:var(--td-error-color)" role="alert">{{clientSearchError}}</p>
+      <t-space break-line align="center" style="margin:8px 0">
         <t-input-number v-model="clientId" :min="1" :decimal-places="0" placeholder="客户 ID" :disabled="clientSaving" @input="invalidateClient" @change="invalidateClient"></t-input-number>
         <t-button theme="default" :loading="clientLoading" :disabled="clientSaving" @click="loadClient">查询客户</t-button>
-      </div>
-      <p v-if="clientError" class="grade-feedback" role="alert">{{clientError}}</p>
-      <div v-if="client" class="grade-feedback">
+      </t-space>
+      <p v-if="clientError" style="margin:12px 0;color:var(--td-error-color)" role="alert">{{clientError}}</p>
+      <div v-if="client" style="margin-top:16px">
         <p>客户 #{{client.client_id}}：{{client.grade_id ? (client.grade_name || ('等级 #' + client.grade_id)) : '尚未授予等级'}}</p>
-        <div class="grade-toolbar">
-          <t-select v-model="selectedGradeId" placeholder="选择使用中的等级" style="min-width:240px">
+        <t-space break-line align="center" style="margin:8px 0">
+          <t-select v-model="selectedGradeId" placeholder="选择使用中的等级" style="width:240px">
             <t-option v-for="grade in activeGrades" :key="grade.id" :value="Number(grade.id)" :label="grade.name"></t-option>
           </t-select>
           <t-button theme="primary" :disabled="competingProvider || !selectedGradeId || clientSaving" :loading="clientSaving" @click="assignClient" v-permission="'auth_six_customer_grade_assign'">授予等级</t-button>
           <t-button theme="default" :disabled="!client.grade_id || clientSaving" :loading="clientSaving" @click="revokeClient" v-permission="'auth_six_customer_grade_revoke'">撤销等级</t-button>
-        </div>
+        </t-space>
       </div>
+      </t-tab-panel>
+     </t-tabs>
     </t-card>
 
     <t-dialog :visible.sync="editVisible" :header="editingId ? '编辑等级' : '新建等级'" width="700px" :close-on-overlay-click="false">
-      <div class="grade-form-row"><label for="grade-name">等级名称</label><t-input id="grade-name" v-model="form.name" maxlength="80" placeholder="例如：合作客户"></t-input></div>
-      <div class="grade-form-row"><label>状态</label><t-switch v-model="form.status" :custom-value="[1,0]"></t-switch><span>{{Number(form.status) === 1 ? '使用中' : '已停用'}}</span></div>
-      <p class="grade-help">逐项填写已知商品 ID 与减免比例（%）。10 表示减免 10%；每个商品只能填一次。未填写的商品不享受该等级优惠。</p>
-      <div v-for="(product, index) in form.products" :key="product.key" class="grade-product-block">
-        <div class="grade-form-row">
+      <t-space break-line align="center" style="margin:8px 0"><label for="grade-name">等级名称</label><t-input id="grade-name" v-model="form.name" :maxlength="80" placeholder="例如：合作客户"></t-input></t-space>
+      <t-space break-line align="center" style="margin:8px 0"><label>状态</label><t-switch v-model="form.status" :custom-value="[1,0]"></t-switch><span>{{Number(form.status) === 1 ? '使用中' : '已停用'}}</span></t-space>
+      <t-alert style="margin:16px 0" message="逐项填写已知商品 ID 与减免比例（%）。10 表示减免 10%；每个商品只能填一次。未填写的商品不享受该等级优惠。"></t-alert>
+      <div v-for="(product, index) in form.products" :key="product.key" style="margin:12px 0">
+        <t-space break-line align="center" style="margin:8px 0">
           <label>商品 {{index + 1}}</label>
           <t-input-number v-model="product.product_id" :min="1" :decimal-places="0" placeholder="商品 ID"></t-input-number>
           <t-input-number v-model="product.discount_percent" :min="0.01" :max="99.99" :decimal-places="2" placeholder="减免比例 %"></t-input-number>
           <t-button theme="default" variant="text" @click="removeProduct(index)">移除</t-button>
-        </div>
-        <div class="grade-search-row">
+        </t-space>
+        <t-space break-line align="center" style="margin:8px 0">
           <t-input v-model="product.searchKeyword" @input="invalidateProductSearch(product)" @clear="invalidateProductSearch(product)" placeholder="输入商品名称关键词" clearable style="max-width:220px" :aria-label="'商品 ' + (index + 1) + ' 名称关键词'"></t-input>
           <t-button theme="default" size="small" :loading="product.searchLoading" :disabled="!product.searchKeyword.trim()" @click="searchProducts(product)">搜索商品</t-button>
-          <t-select v-if="product.searchResults.length" v-model="product.selectedSearchId" filterable clearable placeholder="选择商品名称与 ID" style="min-width:260px" @change="chooseProduct(product, $event)">
+          <t-select v-if="product.searchResults.length" v-model="product.selectedSearchId" filterable clearable placeholder="选择商品名称与 ID" style="width:260px" @change="chooseProduct(product, $event)">
             <t-option v-for="item in product.searchResults" :key="item.id" :value="item.id" :label="item.label"></t-option>
           </t-select>
-        </div>
-        <p v-if="product.searchError" class="grade-search-row" role="alert">{{product.searchError}}</p>
+        </t-space>
+        <p v-if="product.searchError" style="color:var(--td-error-color)" role="alert">{{product.searchError}}</p>
       </div>
       <t-button theme="default" size="small" @click="addProduct">添加商品</t-button>
-      <p v-if="formError" class="grade-feedback" role="alert">{{formError}}</p>
+      <p v-if="formError" style="margin:12px 0;color:var(--td-error-color)" role="alert">{{formError}}</p>
       <template slot="footer">
         <t-button theme="default" :disabled="saving" @click="editVisible=false">取消</t-button>
         <t-button theme="primary" :loading="saving" :disabled="saving" @click="saveGrade">保存</t-button>

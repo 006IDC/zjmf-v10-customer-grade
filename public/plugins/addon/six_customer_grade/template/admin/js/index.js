@@ -13,7 +13,7 @@
       components: { comConfig: comConfig },
       data: function () {
         return {
-          grades: [], loading: false, gradeError: '', competingProvider: '',
+          tab:'grades', grades: [], loading: false, gradeError: '', competingProvider: '',
           columns: [
             { colKey: 'id', title: 'ID', width: 80 },
             { colKey: 'name', title: '等级名称', width: 180 },
