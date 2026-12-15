@@ -22,6 +22,15 @@ namespace think\facade {
             else $this->filters[$key]=$value;
             return $this;
         }
+        public static $legacyHook = true;
+        public function delete() {
+            if ($this->table !== 'plugin_hook' || $this->filters !== [
+                'module'=>'addon', 'plugin'=>'SixCustomerGrade', 'name'=>'six_grade_discount_at_payment',
+            ]) throw new \RuntimeException('Unsafe hook removal');
+            $removed = self::$legacyHook;
+            self::$legacyHook = false;
+            return (int) $removed;
+        }
         public function insert($row) {
             if ($this->table !== 'plugin_hook' || $row['plugin'] !== self::$registry['name']
                 || $row['status'] !== self::$registry['status'] || isset(self::$hooks[$row['name']]))
@@ -54,13 +63,14 @@ namespace {
 
     $plugin = new \addon\six_customer_grade\SixCustomerGrade();
     foreach ([0, 1] as $enabled) {
+        Db::$legacyHook = true;
         Db::$hooks=[];
         $custom = ['custom' => 'site-specific'];
         $expected = ['id' => 7, 'name' => 'SixCustomerGrade', 'version' => '1.1.3',
             'status' => $enabled, 'config' => json_encode($custom)];
         Db::$registry = $expected;
         for ($pass = 0; $pass < 2; $pass++) {
-            if ($plugin->upgrade() !== true || array_keys(Db::$hooks) !== ['clientarea_view_append','after_host_refund','six_grade_discount_at_payment',
+            if ($plugin->upgrade() !== true || Db::$legacyHook || array_keys(Db::$hooks) !== ['clientarea_view_append','after_host_refund',
                 'order_paid', 'after_order_refund', 'five_minute_cron'] || Db::$registry !== $expected) {
                 throw new RuntimeException('Upgrade changed status or custom settings');
             }

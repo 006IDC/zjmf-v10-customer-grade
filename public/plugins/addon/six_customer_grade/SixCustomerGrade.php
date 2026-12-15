@@ -19,12 +19,16 @@ final class SixCustomerGrade extends \app\common\lib\Plugin
     public function upgrade()
     {
         Schema::install();
-        // V10 discovers hook methods at installation only. Preserve existing rows and enablement.
+        // V10 discovers hook methods at installation only. Preserve active hooks and plugin enablement.
         \think\facade\Db::transaction(static function () {
             $status = \think\facade\Db::name('plugin')->where('module','addon')->where('name','SixCustomerGrade')
                 ->lock(true)->value('status');
             if ($status === null) return;
-            foreach (['clientarea_view_append','after_host_refund','six_grade_discount_at_payment',
+            // Remove only our retired listener. Keep historical ledger data intact.
+            \think\facade\Db::name('plugin_hook')->where([
+                'module'=>'addon', 'plugin'=>'SixCustomerGrade', 'name'=>'six_grade_discount_at_payment',
+            ])->delete();
+            foreach (['clientarea_view_append','after_host_refund',
                 'order_paid', 'after_order_refund', 'five_minute_cron'] as $name) {
                 $hook = ['module'=>'addon', 'plugin'=>'SixCustomerGrade', 'name'=>$name];
                 if (!\think\facade\Db::name('plugin_hook')->where($hook)->value('id')) {
@@ -63,18 +67,8 @@ final class SixCustomerGrade extends \app\common\lib\Plugin
     public function clientDiscountByAmount($event) { return Grades::quote((array)$event); }
     public function beforeOrderCreate($event) { return Grades::before((array)$event); }
     public function afterOrderCreate($event) { return Grades::after((array)$event); }
-    public function orderPaid($event)
-    {
-        // Keep the normal grade refresh independent of the new optional receipt.
-        try {
-            AutoGrade::captureDiscountAtPayment((array)$event);
-        } catch (\Throwable $e) {
-            error_log('[SixCustomerGrade] Renewal discount snapshot unavailable');
-        }
-        AutoGrade::onOrder((array)$event);
-    }
+    public function orderPaid($event) { AutoGrade::onOrder((array)$event); }
     public function afterHostRefund($event) { AutoGrade::onHostRefund((array)$event); }
-    public function sixGradeDiscountAtPayment($event) { return AutoGrade::discountAtPayment((array)$event); }
     public function afterOrderRefund($event) { AutoGrade::onOrder((array)$event,false); }
     public function fiveMinuteCron($event) { AutoGrade::expire(); }
 }
