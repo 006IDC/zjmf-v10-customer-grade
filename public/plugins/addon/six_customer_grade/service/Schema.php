@@ -93,6 +93,10 @@ final class Schema
             `applied_amount` decimal(18,2) NOT NULL DEFAULT 0,
             `previous_applied_amount` decimal(18,2) NOT NULL DEFAULT 0
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        Db::execute('CREATE TABLE IF NOT EXISTS '.self::table('addon_six_customer_grade_discount_order')." (
+            `order_id` int unsigned NOT NULL PRIMARY KEY,
+            `recorded_at` int unsigned NOT NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         $renewColumns=array_column(Db::query('SHOW COLUMNS FROM '.self::table('addon_six_customer_grade_renew_host')), 'Field');
         if (!in_array('original_amount',$renewColumns,true)) Db::execute('ALTER TABLE '.self::table('addon_six_customer_grade_renew_host')." ADD COLUMN `original_amount` decimal(18,2) NOT NULL DEFAULT 0");
         if (!in_array('applied_amount',$renewColumns,true)) Db::execute('ALTER TABLE '.self::table('addon_six_customer_grade_renew_host')." ADD COLUMN `applied_amount` decimal(18,2) NOT NULL DEFAULT 0");

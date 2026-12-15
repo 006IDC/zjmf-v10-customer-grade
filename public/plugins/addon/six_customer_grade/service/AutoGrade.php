@@ -107,6 +107,40 @@ final class AutoGrade
         foreach ($clients as $clientId) self::refresh((int)$clientId,false);
     }
 
+    public static function discountAtPayment(array $event): bool
+    {
+        $orderId=(int)($event['order_id']??0);
+        if ($orderId<1) return false;
+        if (Db::name('addon_six_customer_grade_discount_order')->where('order_id',$orderId)->find()) return true;
+        $order=Db::name('order')->where('id',$orderId)->whereIn('status',['Paid','Refunded'])
+            ->where('pay_time','>',0)->field('id,client_id,type,pay_time')->find();
+        if (!$order || $order['type']!=='renew') return false;
+        $items=Db::name('order_item')->where('order_id',$orderId)->where('type','renew')
+            ->field('client_id,host_id,amount')->select()->toArray();
+        foreach ($items as $item) {
+            $hostId=(int)$item['host_id'];
+            if ($hostId<1 || (int)$item['client_id']!==(int)$order['client_id']) continue;
+            $host=Db::name('host')->where('id',$hostId)->field('client_id,renew_amount')->find();
+            $tracked=Db::name('addon_six_customer_grade_renew_host')->where('host_id',$hostId)
+                ->field('enabled_at,original_amount,applied_amount')->find();
+            if (!$host || !$tracked || (int)$host['client_id']!==(int)$order['client_id']
+                || (int)$tracked['enabled_at']>(int)$order['pay_time']
+                || bccomp((string)$host['renew_amount'],(string)$tracked['applied_amount'],2)!==0
+                || bccomp((string)$tracked['original_amount'],(string)$tracked['applied_amount'],2)<=0
+                || bccomp((string)$item['amount'],(string)$tracked['applied_amount'],2)!==0) continue;
+            return true;
+        }
+        return false;
+    }
+
+    public static function captureDiscountAtPayment(array $event): void
+    {
+        $id=(int)($event['id']??0);
+        if ($id<1 || !self::discountAtPayment(['order_id'=>$id])) return;
+        Db::execute('INSERT IGNORE INTO '.Schema::table('addon_six_customer_grade_discount_order').
+            ' (order_id,recorded_at) VALUES (?,?)',[$id,time()]);
+    }
+
     public static function refresh(int $clientId, bool $paymentEvent=false): void
     {
         if ($clientId<1) return;

@@ -24,7 +24,7 @@ final class SixCustomerGrade extends \app\common\lib\Plugin
             $status = \think\facade\Db::name('plugin')->where('module','addon')->where('name','SixCustomerGrade')
                 ->lock(true)->value('status');
             if ($status === null) return;
-            foreach (['clientarea_view_append','after_host_refund'] as $name) {
+            foreach (['clientarea_view_append','after_host_refund','six_grade_discount_at_payment'] as $name) {
                 $hook = ['module'=>'addon', 'plugin'=>'SixCustomerGrade', 'name'=>$name];
                 if (!\think\facade\Db::name('plugin_hook')->where($hook)->value('id')) {
                     \think\facade\Db::name('plugin_hook')->insert($hook + ['status'=>(int)$status]);
@@ -62,8 +62,9 @@ final class SixCustomerGrade extends \app\common\lib\Plugin
     public function clientDiscountByAmount($event) { return Grades::quote((array)$event); }
     public function beforeOrderCreate($event) { return Grades::before((array)$event); }
     public function afterOrderCreate($event) { return Grades::after((array)$event); }
-    public function orderPaid($event) { AutoGrade::onOrder((array)$event); }
+    public function orderPaid($event) { AutoGrade::captureDiscountAtPayment((array)$event); AutoGrade::onOrder((array)$event); }
     public function afterHostRefund($event) { AutoGrade::onHostRefund((array)$event); }
+    public function sixGradeDiscountAtPayment($event) { return AutoGrade::discountAtPayment((array)$event); }
     public function afterOrderRefund($event) { AutoGrade::onOrder((array)$event,false); }
     public function fiveMinuteCron($event) { AutoGrade::expire(); }
 }

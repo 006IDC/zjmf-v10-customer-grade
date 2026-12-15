@@ -103,6 +103,16 @@ Grades::grant(8181,8102);
 AutoGrade::syncClientRenew(8181);
 check(bccomp((string)Db::name('host')->where('id',8181)->value('renew_amount'),'140.40',2)===0,
     'tier change recalculates from original');
+Db::name('order')->insert(['id'=>8250,'client_id'=>8181,'type'=>'renew','status'=>'Paid','amount'=>'140.40','pay_time'=>time()]);
+Db::name('order_item')->insert(['order_id'=>8250,'client_id'=>8181,'type'=>'renew','host_id'=>8181,'amount'=>'140.40']);
+check(AutoGrade::discountAtPayment(['order_id'=>8250]),'paid native renewal identifies actual grade discount');
+AutoGrade::captureDiscountAtPayment(['id'=>8250]);
+Db::name('host')->where('id',8181)->update(['renew_amount'=>'156.00']);
+check(AutoGrade::discountAtPayment(['order_id'=>8250]),'discount evidence survives later host price change');
+Db::name('host')->where('id',8181)->update(['renew_amount'=>'140.40']);
+Db::name('order')->insert(['id'=>8251,'client_id'=>8181,'type'=>'renew','status'=>'Unpaid','amount'=>'140.40','pay_time'=>0]);
+Db::name('order_item')->insert(['order_id'=>8251,'client_id'=>8181,'type'=>'renew','host_id'=>8181,'amount'=>'140.40']);
+check(!AutoGrade::discountAtPayment(['order_id'=>8251]),'unpaid renewal has no discount evidence');
 $nativeHost=\app\common\model\HostModel::where('id',8181)->find();
 $nativeHost->save(['renew_amount'=>'148.20','due_time'=>$now+86400,'billing_cycle_name'=>'monthly']);
 check(bccomp((string)Db::name('host')->where('id',8181)->value('renew_amount'),'140.40',2)===0,
