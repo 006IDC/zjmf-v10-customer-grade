@@ -121,3 +121,37 @@ check(Db::name('addon_six_customer_grade_renew_host')->where('host_id',8181)->co
     && bccomp((string)Db::name('host')->where('id',8181)->value('renew_amount'),'468.00',2)===0
     && AutoGrade::restoreAll(), 'cycle change releases old price without overwrite');
 
+
+// The core can refund an instance without attributing it to a single order.
+Db::name('client')->insert(['id'=>8199,'username'=>'Synthetic instance refund']);
+Db::name('order')->insert(['id'=>8199,'client_id'=>8199,'type'=>'new','status'=>'Paid','amount'=>'156.00','pay_time'=>$now]);
+Db::name('order_item')->insert(['order_id'=>8199,'client_id'=>8199,'type'=>'host','host_id'=>8299,'amount'=>'156.00']);
+AutoGrade::onOrder(['id'=>8199]);
+Db::name('refund_record')->insert(['id'=>8199,'order_id'=>0,'host_id'=>8299,'client_id'=>8199,'status'=>'Pending',
+    'refund_type'=>'addon','amount'=>'60.00','refund_credit'=>'20.00','refund_gateway'=>'40.00']);
+check(AutoGrade::netSpend(8199)==='156.00' && Grades::client(8199)['data']['grade_id']===8101,'pending instance refund keeps tier');
+Db::name('refund_record')->where('id',8199)->update(['status'=>'Refunded']);
+check(AutoGrade::netSpend(8199)==='96.00','completed instance refund subtracts credit plus gateway once');
+$entry=(new ReflectionClass(\addon\six_customer_grade\SixCustomerGrade::class))->newInstanceWithoutConstructor();
+foreach ([1,2] as $attempt) $entry->afterHostRefund(['host_id'=>8299,'amount'=>'999.00']);
+check(!Db::name('addon_six_customer_grade_client')->where('client_id',8199)->find(),'replayed host event removes ineligible tier using core data');
+Db::name('order')->insert(['id'=>8200,'client_id'=>8199,'type'=>'renew','status'=>'Paid','amount'=>'30.00','pay_time'=>$now]);
+Db::name('order_item')->insert(['order_id'=>8200,'client_id'=>8199,'type'=>'renew','host_id'=>8299,'amount'=>'30.00']);
+Db::name('refund_record')->insert(['order_id'=>8199,'host_id'=>8299,'client_id'=>8181,'status'=>'Refunded',
+    'refund_type'=>'addon','amount'=>'20.00','refund_credit'=>'20.00']);
+check(AutoGrade::netSpend(8199)==='126.00','same host on renewal does not duplicate refund or cross customers');
+Db::name('order')->insert(['id'=>8201,'client_id'=>8199,'type'=>'new','status'=>'Refunded','amount'=>'150.00','pay_time'=>$now]);
+foreach ([8301=>'100.00',8302=>'50.00'] as $hostId=>$amount) {
+    Db::name('order_item')->insert(['order_id'=>8201,'client_id'=>8199,'type'=>'host','host_id'=>$hostId,'amount'=>$amount]);
+}
+AutoGrade::onOrder(['id'=>8201]);
+$expiry=$now+7200;
+Db::name('addon_six_customer_grade_client')->where('client_id',8199)->update(['expires_at'=>$expiry]);
+Db::name('refund_record')->insert(['order_id'=>8201,'host_id'=>8301,'client_id'=>8199,'status'=>'Refunded',
+    'refund_type'=>'order','amount'=>'40.00','refund_credit'=>'40.00']);
+Db::name('refund_record')->insert(['order_id'=>8201,'host_id'=>8302,'client_id'=>8199,'status'=>'Refunded',
+    'refund_type'=>'addon','amount'=>'50.00','refund_credit'=>'50.00']);
+$entry->afterHostRefund(['host_id'=>8302]);
+check(AutoGrade::netSpend(8199)==='186.00' && Grades::client(8199)['data']['grade_id']===8101
+    && (int)Db::name('addon_six_customer_grade_client')->where('client_id',8199)->value('expires_at')===$expiry,
+    'combined order and instance refunds on separate items downgrade without extending expiry');

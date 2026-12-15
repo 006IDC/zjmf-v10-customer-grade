@@ -53,23 +53,58 @@ final class AutoGrade
 
     public static function netSpend(int $clientId): string
     {
-        $orders=Db::name('order')->where('client_id',$clientId)->whereIn('status',['Paid','Refunded'])
-            ->where('pay_time','>',0)->whereIn('type',['new','renew','upgrade'])->field('id,amount')->select()->toArray();
-        $total='0.00';
-        foreach ($orders as $order) {
-            $refunds=Db::name('refund_record')->where('order_id',$order['id'])->where('status','Refunded')
-                ->where('refund_type','order')->field('amount,refund_credit,refund_gateway')->select()->toArray();
-            $returned='0.00';
-            foreach ($refunds as $refund) {
-                $actual=bcadd((string)$refund['refund_credit'],(string)$refund['refund_gateway'],2);
-                if (bccomp($actual,'0',2)<=0) $actual=(string)$refund['amount'];
-                $returned=bcadd($returned,$actual,2);
-            }
-            $paid=(string)$order['amount'];
-            $net=bccomp($paid,$returned,2)>0?bcsub($paid,$returned,2):'0.00';
-            $total=bcadd($total,$net,2);
+        if ($clientId<1) return '0.00';
+        $orders=Schema::table('order');
+        $items=Schema::table('order_item');
+        $records=Schema::table('refund_record');
+        $eligible="o.client_id=? AND o.status IN ('Paid','Refunded') AND o.pay_time>0 AND o.type IN ('new','renew','upgrade')";
+        // One balance per eligible order. Older order refunds may have no channel split.
+        $rows=Db::query("SELECT o.id,o.amount,COALESCE(SUM(CASE WHEN r.refund_credit+r.refund_gateway>0
+                THEN r.refund_credit+r.refund_gateway ELSE GREATEST(r.amount,0) END),0) AS returned
+            FROM $orders o LEFT JOIN $records r ON r.order_id=o.id AND r.refund_type='order'
+                AND r.status='Refunded' AND r.client_id IN (0,o.client_id)
+            WHERE $eligible GROUP BY o.id,o.amount",[$clientId]);
+        $balance=[];
+        foreach ($rows as $row) {
+            $net=bcsub((string)$row['amount'],(string)$row['returned'],2);
+            if (bccomp($net,'0',2)>0) $balance[$row['id']]=$net;
         }
+        if (!$balance) return '0.00';
+
+        // V10 records instance refunds against the host, possibly with order_id=0.
+        // Spend each completed channel split once across the host's original and renewal bills.
+        $remaining=Db::query("SELECT host_id,SUM(refund_credit+refund_gateway) AS returned FROM $records
+            WHERE client_id=? AND host_id>0 AND status='Refunded' AND refund_type='addon'
+            AND refund_credit>=0 AND refund_gateway>=0 GROUP BY host_id HAVING returned>0",[$clientId]);
+        if ($remaining) {
+            $refunds=array_column($remaining,'returned','host_id');
+            $lines=Db::query("SELECT i.host_id,i.order_id,SUM(i.amount) AS subtotal FROM $items i
+                JOIN $orders o ON o.id=i.order_id WHERE $eligible AND i.host_id>0
+                GROUP BY i.host_id,i.order_id HAVING subtotal>0 ORDER BY i.host_id,i.order_id",[$clientId]);
+            foreach ($lines as $line) {
+                $host=$line['host_id'];
+                $id=$line['order_id'];
+                if (!isset($refunds[$host],$balance[$id])) continue;
+                $amount=(string)$refunds[$host];
+                foreach ([$line['subtotal'],$balance[$id]] as $limit) {
+                    if (bccomp($amount,(string)$limit,2)>0) $amount=(string)$limit;
+                }
+                $balance[$id]=bcsub($balance[$id],$amount,2);
+                $refunds[$host]=bcsub($refunds[$host],$amount,2);
+            }
+        }
+        $total='0.00';
+        foreach ($balance as $net) $total=bcadd($total,$net,2);
         return $total;
+    }
+
+    public static function onHostRefund(array $event): void
+    {
+        $hostId=(int)($event['host_id']??0);
+        if ($hostId<1 || !self::policy()['auto_enabled']) return;
+        $clients=Db::name('refund_record')->where('host_id',$hostId)->where('refund_type','addon')
+            ->where('status','Refunded')->where('client_id','>',0)->distinct(true)->column('client_id');
+        foreach ($clients as $clientId) self::refresh((int)$clientId,false);
     }
 
     public static function refresh(int $clientId, bool $paymentEvent=false): void
@@ -99,6 +134,7 @@ final class AutoGrade
                 return;
             }
             $expires=$policy['valid_days']>0?time()+$policy['valid_days']*86400:0;
+            if ($grant && !$paymentEvent) $expires=(int)$grant['expires_at'];
             if ($grant && (int)$grant['grade_id']===$best && ((int)$grant['expires_at']===0 || (int)$grant['expires_at']>time()) && !$paymentEvent) return;
             Db::execute('INSERT INTO '.Schema::table('addon_six_customer_grade_client').
                 ' (client_id,grade_id,update_time,source,expires_at) VALUES (?,?,?,\'auto\',?) ON DUPLICATE KEY UPDATE grade_id=VALUES(grade_id),update_time=VALUES(update_time),source=VALUES(source),expires_at=VALUES(expires_at)',
