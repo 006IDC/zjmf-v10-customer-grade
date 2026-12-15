@@ -62,7 +62,16 @@ final class SixCustomerGrade extends \app\common\lib\Plugin
     public function clientDiscountByAmount($event) { return Grades::quote((array)$event); }
     public function beforeOrderCreate($event) { return Grades::before((array)$event); }
     public function afterOrderCreate($event) { return Grades::after((array)$event); }
-    public function orderPaid($event) { AutoGrade::captureDiscountAtPayment((array)$event); AutoGrade::onOrder((array)$event); }
+    public function orderPaid($event)
+    {
+        // Keep the normal grade refresh independent of the new optional receipt.
+        try {
+            AutoGrade::captureDiscountAtPayment((array)$event);
+        } catch (\Throwable $e) {
+            error_log('[SixCustomerGrade] Renewal discount snapshot unavailable');
+        }
+        AutoGrade::onOrder((array)$event);
+    }
     public function afterHostRefund($event) { AutoGrade::onHostRefund((array)$event); }
     public function sixGradeDiscountAtPayment($event) { return AutoGrade::discountAtPayment((array)$event); }
     public function afterOrderRefund($event) { AutoGrade::onOrder((array)$event,false); }

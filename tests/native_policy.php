@@ -106,6 +106,11 @@ check(bccomp((string)Db::name('host')->where('id',8181)->value('renew_amount'),'
 Db::name('order')->insert(['id'=>8250,'client_id'=>8181,'type'=>'renew','status'=>'Paid','amount'=>'140.40','pay_time'=>time()]);
 Db::name('order_item')->insert(['order_id'=>8250,'client_id'=>8181,'type'=>'renew','host_id'=>8181,'amount'=>'140.40']);
 check(AutoGrade::discountAtPayment(['order_id'=>8250]),'paid native renewal identifies actual grade discount');
+$evidence=Schema::table('addon_six_customer_grade_discount_order');
+Db::execute("RENAME TABLE $evidence TO grade_evidence_old");
+try {
+    check(AutoGrade::discountAtPayment(['order_id'=>8250]),'pre-upgrade renewal falls back to live discount');
+} finally { Db::execute("RENAME TABLE grade_evidence_old TO $evidence"); }
 AutoGrade::captureDiscountAtPayment(['id'=>8250]);
 Db::name('host')->where('id',8181)->update(['renew_amount'=>'156.00']);
 check(AutoGrade::discountAtPayment(['order_id'=>8250]),'discount evidence survives later host price change');

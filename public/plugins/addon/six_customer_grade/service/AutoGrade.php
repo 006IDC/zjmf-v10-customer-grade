@@ -111,10 +111,15 @@ final class AutoGrade
     {
         $orderId=(int)($event['order_id']??0);
         if ($orderId<1) return false;
-        if (Db::name('addon_six_customer_grade_discount_order')->where('order_id',$orderId)->find()) return true;
         $order=Db::name('order')->where('id',$orderId)->whereIn('status',['Paid','Refunded'])
             ->where('pay_time','>',0)->field('id,client_id,type,pay_time')->find();
         if (!$order || $order['type']!=='renew') return false;
+        try {
+            if (Db::name('addon_six_customer_grade_discount_order')->where('order_id',$orderId)->find()) return true;
+        } catch (\Throwable $error) {
+            if (strpos($error->getMessage(),'42S02')===false || strpos($error->getMessage(),'discount_order')===false) throw $error;
+            // Before migration use only the verified live renewal price below.
+        }
         $items=Db::name('order_item')->where('order_id',$orderId)->where('type','renew')
             ->field('client_id,host_id,amount')->select()->toArray();
         foreach ($items as $item) {
