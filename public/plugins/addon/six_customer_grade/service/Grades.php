@@ -289,8 +289,7 @@ final class Grades
     {
         $clientId = (int)($event['client_id'] ?? 0);
         $productId = (int)($event['product_id'] ?? 0);
-        // Core also calls this hook for renewal and changes; this release only
-        // owns a new host purchase and must not claim those scenes.
+        // Only new hosts and explicitly enabled ordinary renewals qualify.
         // V10 supplies the beneficiary in the pricing event. Checkout ownership
         // is enforced separately in before() and after().
         $scene=$event['scene']??'';
@@ -307,7 +306,9 @@ final class Grades
             ? (bccomp((string)$grade['fixed_discount'],$amount,2)>0?$amount:(string)$grade['fixed_discount'])
             : bcdiv(bcmul($amount, (string)$grade['discount_percent'], 4), '100', 2);
         if (bccomp($discount,'0',2) <= 0) return self::failure('not applicable');
-        if (self::$capturing) self::$capturedQuotes[] = [
+        // V10 also asks for the next renewal during the same calculation.
+        // Only the initial term belongs to this order's discount reconciliation.
+        if (self::$capturing && $scene === 'host') self::$capturedQuotes[] = [
             'client_id'=>$clientId,'product_id'=>$productId,'discount'=>$discount,
         ];
         return ['status'=>200,'msg'=>'success','data'=>['discount'=>$discount]];
