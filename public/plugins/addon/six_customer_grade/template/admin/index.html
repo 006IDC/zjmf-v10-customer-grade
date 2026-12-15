@@ -27,6 +27,18 @@
       </t-table>
 
       </t-tab-panel>
+      <t-tab-panel value="matrix" label="分组折扣矩阵">
+        <p>行是原生商品二级分组，列是等级。商品专属折扣优先于分组折扣。空白表示该等级不优惠。</p>
+        <div style="overflow:auto"><table class="tdesign-demo-table" style="width:100%;border-collapse:collapse"><thead><tr><th>商品分组</th><th v-for="grade in grades" :key="grade.id">{{grade.name}}</th></tr></thead><tbody><tr v-for="group in productGroups" :key="group.id"><td>{{group.name}}</td><td v-for="grade in grades" :key="grade.id">{{matrixCell(grade,group.id)}}</td></tr></tbody></table></div>
+        <p>编辑任一等级的分组规则后刷新矩阵。未列出的隐藏分组不会显示。</p>
+      </t-tab-panel>
+      <t-tab-panel value="members" label="等级客户">
+        <t-select v-model="memberGradeId" placeholder="选择等级" style="width:230px"><t-option v-for="grade in grades" :key="grade.id" :value="Number(grade.id)" :label="grade.name"></t-option></t-select>
+        <t-button :loading="membersLoading" @click="loadMembers(1)">查看客户</t-button>
+        <p v-if="membersError" role="alert">{{membersError}}</p>
+        <p v-if="memberGradeId">本页可查看客户编号 {{memberIds.join('、')||'暂无'}}。仅显示当前管理员有权查看的客户。</p>
+        <t-button :disabled="memberPage<=1||membersLoading" @click="loadMembers(memberPage-1)">上一页</t-button><span>第 {{memberPage}} 页</span><t-button :disabled="!membersHasMore||membersLoading" @click="loadMembers(memberPage+1)">下一页</t-button>
+      </t-tab-panel>
       <t-tab-panel value="customers" label="客户等级">
       <t-alert style="margin:16px 0" message="可按姓名搜索客户后选择，或输入已知客户 ID。选择后会按 ID 回读当前等级；授予和撤销只影响这位客户。"></t-alert>
       <t-space break-line align="center" style="margin:8px 0">
@@ -69,6 +81,11 @@
       <t-space break-line align="center" style="margin:8px 0"><label>代表色</label><t-input v-model="form.color" placeholder="#2374c6" style="width:120px"></t-input><span :style="{background:form.color,display:'inline-block',width:'22px',height:'22px'}"></span><label>备注</label><t-input v-model="form.remark" :maxlength="200" style="width:260px"></t-input></t-space>
       <t-space break-line align="center" style="margin:8px 0"><label>状态</label><t-switch v-model="form.status" :custom-value="[1,0]"></t-switch><span>{{Number(form.status) === 1 ? '使用中' : '已停用'}}</span></t-space>
       <t-alert style="margin:16px 0" message="逐项填写已知商品 ID 与减免比例（%）。10 表示减免 10%；每个商品只能填一次。未填写的商品不享受该等级优惠。"></t-alert>
+      <t-divider>分组折扣</t-divider>
+      <p>按当前商品所属二级分组长期生效。商品专属规则覆盖所属分组规则。改变商品分组会改变以后报价。</p>
+      <t-space v-for="(rule,index) in form.group_rules" :key="rule.key" break-line align="center" style="margin:8px 0"><t-select v-model="rule.group_id" placeholder="商品二级分组" style="width:230px"><t-option v-for="group in productGroups" :key="group.id" :value="Number(group.id)" :label="group.name"></t-option></t-select><t-select v-model="rule.discount_type" style="width:130px"><t-option value="percent" label="按比例减免"></t-option><t-option value="fixed" label="固定金额减免"></t-option></t-select><t-input-number v-if="rule.discount_type==='percent'" v-model="rule.discount_percent" :min="0.01" :max="99.99" :decimal-places="2"></t-input-number><t-input-number v-else v-model="rule.fixed_discount" :min="0.01" :decimal-places="2"></t-input-number><t-button variant="text" @click="form.group_rules.splice(index,1)">移除</t-button></t-space>
+      <t-button size="small" @click="form.group_rules.push(blankGroup())">添加分组规则</t-button>
+      <t-divider>商品专属折扣</t-divider>
       <t-space break-line align="center" style="margin:12px 0"><label>从原生商品分组添加</label><t-select v-model="selectedGroup" placeholder="选择二级分组" style="width:250px"><t-option v-for="group in productGroups" :key="group.id" :value="Number(group.id)" :label="group.name"></t-option></t-select><t-input-number v-model="groupPercent" :min="0.01" :max="99.99" :decimal-places="2" placeholder="减免 %"></t-input-number><t-button :loading="groupLoading" @click="addGroupProducts">添加分组商品</t-button></t-space>
       <p v-if="groupError" role="alert">{{groupError}}</p>
       <p v-if="form.products.length">按 100 元原价示例，首个商品减免 {{previewDiscount(form.products[0])}} 元，应付 {{(100-Number(previewDiscount(form.products[0]))).toFixed(2)}} 元。实际订单按 V10 报价与优惠叠加规则计算。</p>

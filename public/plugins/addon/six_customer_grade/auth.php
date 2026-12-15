@@ -8,6 +8,7 @@ return [[
         ['title'=>'auth_six_customer_grade_view','url'=>'index','description'=>'查看等级及客户分配',
          'auth_rule'=>[
              'addon\six_customer_grade\controller\GradeController::gradeList',
+             'addon\six_customer_grade\controller\GradeController::gradeMembers',
              'addon\six_customer_grade\controller\GradeController::clientGrade',
          ]],
         ['title'=>'auth_six_customer_grade_create','url'=>'','description'=>'新增等级',

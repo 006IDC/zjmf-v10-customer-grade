@@ -43,8 +43,12 @@ final class Grades
             unset($product['grade_id']);
             $byGrade[$gradeId][] = $product;
         }
+        $groupRules = $grades ? Db::name('addon_six_customer_grade_group')->whereIn('grade_id',array_column($grades,'id'))->select()->toArray() : [];
+        $groupsByGrade=[];
+        foreach($groupRules as $rule) { $gid=(int)$rule['grade_id'];unset($rule['grade_id']);$groupsByGrade[$gid][]=$rule; }
         foreach ($grades as &$grade) {
             $grade['products'] = $byGrade[(int)$grade['id']] ?? [];
+            $grade['group_rules'] = $groupsByGrade[(int)$grade['id']] ?? [];
         }
         unset($grade);
         return ['status'=>200,'msg'=>'success','data'=>[
@@ -60,7 +64,7 @@ final class Grades
             if ($status === 1) {
                 if (self::competingProvider() !== '') return self::failure('请先停用另一客户等级折扣提供者');
                 $ids = Db::name('addon_six_customer_grade_product')->where('grade_id',$id)->column('product_id');
-                if (!$ids) return self::failure('启用的等级必须指定商品');
+                if (!$ids && !Db::name('addon_six_customer_grade_group')->where('grade_id',$id)->count()) return self::failure('启用的等级必须指定商品或分组');
                 if (ProductModel::whereIn('id',$ids)->where('hidden',0)->where('product_id',0)->count() !== count($ids)) {
                     return self::failure('请先移除已隐藏、已删除或不可独立销售的商品');
                 }
@@ -81,9 +85,10 @@ final class Grades
             return self::changeStatus($id, (int)$status);
         }
         $products = $input['products'] ?? null;
+        $groupInput = $input['group_rules'] ?? [];
         if ($name === '' || mb_strlen($name) > 100 || !preg_match('/^#[0-9a-fA-F]{6}$/D',$color)
             || mb_strlen($remark)>200 || !in_array($status,[0,1,'0','1'],true)
-            || !is_array($products) || count($products) > 500) {
+            || !is_array($products) || count($products) > 500 || !is_array($groupInput) || count($groupInput)>100) {
             return self::failure('等级名称、状态或商品折扣格式无效');
         }
         $rows = [];
@@ -108,8 +113,19 @@ final class Grades
             }
             $rows[$pid] = ['product_id'=>$pid,'discount_percent'=>$kind==='fixed'?'0':$percent,'discount_type'=>$kind,'fixed_discount'=>$kind==='fixed'?$fixed:'0'];
         }
+        $groupRows=[];
+        foreach($groupInput as $rule) {
+            if(!is_array($rule))return self::failure('分组规则格式无效');
+            $gid=(int)($rule['group_id']??0);$kind=(string)($rule['discount_type']??'percent');$percent=(string)($rule['discount_percent']??'0');$fixed=(string)($rule['fixed_discount']??'0');
+            if($gid<=0||isset($groupRows[$gid])||!in_array($kind,['percent','fixed'],true)
+                || ($kind==='percent'&&(!preg_match('/^[0-9]{1,2}(?:\.[0-9]{1,2})?$/D',$percent)||bccomp($percent,'0',2)<=0||bccomp($percent,'100',2)>=0))
+                || ($kind==='fixed'&&(!preg_match('/^[0-9]{1,10}(?:\.[0-9]{1,2})?$/D',$fixed)||bccomp($fixed,'0',2)<=0)))return self::failure('分组折扣无效或重复');
+            $group=Db::name('product_group')->where('id',$gid)->where('hidden',0)->find();
+            if(!$group||(int)$group['parent_id']<=0)return self::failure('商品分组不存在或已隐藏');
+            $groupRows[$gid]=['group_id'=>$gid,'discount_type'=>$kind,'discount_percent'=>$kind==='fixed'?'0':$percent,'fixed_discount'=>$kind==='fixed'?$fixed:'0'];
+        }
         if ((int)$status === 1) {
-            if (!$rows) return self::failure('启用的等级必须指定商品');
+            if (!$rows&&!$groupRows) return self::failure('启用的等级必须指定商品或分组');
             try { self::requireSingleProvider(); }
             catch (\RuntimeException $e) { return self::failure('请先停用另一客户等级折扣提供者'); }
         }
@@ -123,12 +139,14 @@ final class Grades
                 Db::name('addon_six_customer_grade')->where('id',$id)
                     ->update(['name'=>$name,'color'=>$color,'remark'=>$remark,'status'=>(int)$status,'update_time'=>$now]);
                 Db::name('addon_six_customer_grade_product')->where('grade_id',$id)->delete();
+                Db::name('addon_six_customer_grade_group')->where('grade_id',$id)->delete();
             } else {
                 $id = (int)Db::name('addon_six_customer_grade')->insertGetId([
                     'name'=>$name,'color'=>$color,'remark'=>$remark,'status'=>(int)$status,'create_time'=>$now,'update_time'=>$now]);
             }
             foreach ($rows as $row) Db::name('addon_six_customer_grade_product')
                 ->insert(['grade_id'=>$id] + $row);
+            foreach ($groupRows as $row) Db::name('addon_six_customer_grade_group')->insert(['grade_id'=>$id]+$row);
             Db::commit();
             return ['status'=>200,'msg'=>'success','data'=>['id'=>$id]];
         } catch (\Throwable $e) {
@@ -147,7 +165,16 @@ final class Grades
         return ['status'=>200,'msg'=>'success','data'=>[
             'client_id'=>$clientId,'grade_id'=>$grade ? (int)$grade['id'] : 0,
             'grade_name'=>$grade['name'] ?? '',
+            'color'=>$grade['color']??'#2374c6','status'=>$grade?(int)$grade['status']:0,
         ]];
+    }
+    public static function memberIds(int $gradeId,int $page): array
+    {
+        if ($gradeId<=0||!Db::name('addon_six_customer_grade')->where('id',$gradeId)->find())return self::failure('等级不存在');
+        $query=Db::name('addon_six_customer_grade_client')->where('grade_id',$gradeId);
+        $count=(int)$query->count();
+        $ids=Db::name('addon_six_customer_grade_client')->where('grade_id',$gradeId)->order('client_id','asc')->page(max(1,min(10000,$page)),50)->column('client_id');
+        return ['status'=>200,'msg'=>'success','data'=>['ids'=>array_map('intval',$ids),'has_more'=>$page*50<$count,'page'=>$page]];
     }
 
     public static function grant(int $clientId, int $gradeId): array
@@ -193,11 +220,22 @@ final class Grades
     private static function eligible(int $clientId, int $productId): ?array
     {
         if ($clientId <= 0 || $productId <= 0) return null;
-        return Db::name('addon_six_customer_grade_client')->alias('a')
+        $specific=Db::name('addon_six_customer_grade_client')->alias('a')
             ->join('addon_six_customer_grade g','g.id=a.grade_id')
             ->join('addon_six_customer_grade_product p','p.grade_id=g.id')
             ->field('g.id grade_id,g.name,p.discount_percent,p.discount_type,p.fixed_discount')
             ->where('a.client_id',$clientId)->where('p.product_id',$productId)
+            ->where('g.status',1)->find();
+        if($specific)return $specific;
+        $product=Db::name('product')->where('id',$productId)->where('hidden',0)->find();
+        if(!$product||!empty($product['product_id'])||(int)($product['product_group_id']??0)<=0)return null;
+        $group=Db::name('product_group')->where('id',(int)$product['product_group_id'])->where('hidden',0)->find();
+        if(!$group||(int)($group['parent_id']??0)<=0)return null;
+        return Db::name('addon_six_customer_grade_client')->alias('a')
+            ->join('addon_six_customer_grade g','g.id=a.grade_id')
+            ->join('addon_six_customer_grade_group p','p.grade_id=g.id')
+            ->field('g.id grade_id,g.name,p.discount_percent,p.discount_type,p.fixed_discount')
+            ->where('a.client_id',$clientId)->where('p.group_id',(int)$product['product_group_id'])
             ->where('g.status',1)->find();
     }
 

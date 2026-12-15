@@ -18,7 +18,7 @@ final class Schema
     {
         $tables = [];
         foreach (['addon_six_customer_grade', 'addon_six_customer_grade_product',
-            'addon_six_customer_grade_client', 'addon_six_customer_grade_application'] as $name) {
+            'addon_six_customer_grade_client', 'addon_six_customer_grade_application', 'addon_six_customer_grade_group'] as $name) {
             $tables['`'.$name.'`'] = self::table($name);
         }
         foreach ([
@@ -43,6 +43,14 @@ final class Schema
               `update_time` int unsigned NOT NULL COMMENT '更新时间',
               PRIMARY KEY (`client_id`),
               KEY `grade_id` (`grade_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "CREATE TABLE IF NOT EXISTS `addon_six_customer_grade_group` (
+              `grade_id` int unsigned NOT NULL,
+              `group_id` int unsigned NOT NULL,
+              `discount_type` varchar(8) NOT NULL DEFAULT 'percent',
+              `discount_percent` decimal(5,2) NOT NULL DEFAULT 0,
+              `fixed_discount` decimal(12,2) NOT NULL DEFAULT 0,
+              PRIMARY KEY (`grade_id`,`group_id`), KEY `group_id` (`group_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS `addon_six_customer_grade_application` (
               `order_item_id` int unsigned NOT NULL COMMENT '订单明细编号',

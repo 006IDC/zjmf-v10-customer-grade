@@ -25,6 +25,15 @@ final class GradeController extends PluginAdminBaseController
         if ($this->scopeDenied($clientId)) return json(['status'=>400,'msg'=>lang('permission_denied')]);
         return json(Grades::client($clientId));
     }
+    public function gradeMembers() {
+        if (!Access::allowed('gradeList'))return $this->denied();
+        $result=Grades::memberIds((int)$this->request->param('grade_id'),(int)$this->request->param('page',1));
+        if (($result['status']??0)!==200)return json($result);
+        $result['data']['ids']=array_values(array_filter($result['data']['ids'],function($id){return !$this->scopeDenied($id);}));
+        $result['data']['visible_count']=count($result['data']['ids']);
+        unset($result['data']['total']);
+        return json($result);
+    }
     public function assignGrade() {
         if (!Access::allowed(__FUNCTION__)) return $this->denied();
         $clientId = (int)$this->request->param('client_id');

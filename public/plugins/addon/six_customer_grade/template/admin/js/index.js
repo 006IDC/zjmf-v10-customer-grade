@@ -22,9 +22,10 @@
             { colKey: 'op', title: '操作', width: 160 }
           ],
           editVisible: false, toggleVisible: false, editingId: 0, toggleTarget: null,
-          form: { name: '', color:'#2374c6', remark:'', status: 1, products: [] }, formError: '', saving: false, rowKey: 0,
+          form: { name: '', color:'#2374c6', remark:'', status: 1, products: [],group_rules:[] }, formError: '', saving: false, rowKey: 0,
           productGroups:[], selectedGroup:null, groupPercent:10, groupLoading:false, groupError:'',
           batchIds:'', batchSelectedIds:[], batchGradeId:null, batchSaving:false, batchError:'',
+          memberGradeId:null,memberIds:[],memberPage:1,membersHasMore:false,membersLoading:false,membersError:'',
           clientId: null, client: null, clientError: '', clientLoading: false,
           clientKeyword: '', clientResults: [], selectedClientSearchId: null,
           clientSearchError: '', clientSearchLoading: false, clientSearchSeq: 0, clientReadSeq: 0,
@@ -61,6 +62,9 @@
             return '#' + p.product_id + ' · 减免 ' + (p.discount_type==='fixed' ? '¥'+Number(p.fixed_discount).toFixed(2) : Number(p.discount_percent).toFixed(2)+'%');
           }).join('；');
         },
+        matrixCell:function(grade,id){var rule=(grade.group_rules||[]).find(function(r){return Number(r.group_id)===Number(id);});return rule?(rule.discount_type==='fixed'?'减 ¥'+Number(rule.fixed_discount).toFixed(2):'减 '+Number(rule.discount_percent).toFixed(2)+'%'):'—';},
+        loadMembers:async function(page){var id=Number(this.memberGradeId);if(!Number.isSafeInteger(id)||id<1){this.membersError='请先选择等级';return;}this.membersLoading=true;this.membersError='';try{var data=this.unwrap(await Axios.get('/customer_grade/grade/'+id+'/members',{params:{page:page}}));this.memberIds=data.ids||[];this.memberPage=page;this.membersHasMore=!!data.has_more;}catch(error){this.membersError=this.errorText(error,'客户列表加载失败');}finally{this.membersLoading=false;}},
+        blankGroup:function(){return {key:++this.rowKey,group_id:null,discount_type:'percent',discount_percent:10,fixed_discount:0};},
         loadGroups: async function () {
           try { var data=this.unwrap(await Axios.get('/product/group/second')); this.productGroups=Array.isArray(data.list)?data.list.filter(function(g){return !Number(g.hidden);}):[]; }
           catch(error) { this.groupError=this.searchErrorText(error); }
@@ -106,12 +110,13 @@
         blankProduct: function () { return { key: ++this.rowKey, product_id: null, discount_percent: null,discount_type:'percent',fixed_discount:0,
           searchKeyword: '', searchResults: [], selectedSearchId: null, searchError: '', searchLoading: false, searchSeq: 0 }; },
         openCreate: function () {
-          this.editingId = 0; this.form = { name: '', color:'#2374c6', remark:'', status: 1, products: [this.blankProduct()] };
+          this.editingId = 0; this.form = { name: '', color:'#2374c6', remark:'', status: 1, products: [this.blankProduct()],group_rules:[] };
           this.formError = ''; this.editVisible = true;
         },
         openEdit: function (grade) {
           this.editingId = Number(grade.id);
           this.form = { name: String(grade.name || ''), color:String(grade.color||'#2374c6'), remark:String(grade.remark||''), status: Number(grade.status),
+            group_rules:(grade.group_rules||[]).map(function(g){return {key:++this.rowKey,group_id:Number(g.group_id),discount_type:g.discount_type||'percent',discount_percent:Number(g.discount_percent),fixed_discount:Number(g.fixed_discount)};},this),
             products: (grade.products || []).map(function (p) {
               return { key: ++this.rowKey, product_id: Number(p.product_id), discount_percent: Number(p.discount_percent),discount_type:p.discount_type||'percent',fixed_discount:Number(p.fixed_discount||0),
                 searchKeyword: '', searchResults: [], selectedSearchId: null, searchError: '', searchLoading: false, searchSeq: 0 };
@@ -168,7 +173,8 @@
             var name = this.form.name.trim();
             if (!name || name.length > 80) throw new Error('请输入 1 至 80 字的等级名称');
             if(!/^#[0-9a-fA-F]{6}$/.test(this.form.color)||this.form.remark.length>200)throw new Error('代表色须为六位十六进制颜色，备注最多 200 字');
-            payload = { name: name, color:this.form.color, remark:this.form.remark, status: Number(this.form.status), products: this.validatedProducts(this.form.products) };
+            var groupIds=new Set(),rules=this.form.group_rules.map(function(g){var id=Number(g.group_id),kind=g.discount_type||'percent',pct=Number(g.discount_percent),fixed=Number(g.fixed_discount);if(!Number.isSafeInteger(id)||id<1||groupIds.has(id)||!this.productGroups.some(function(item){return Number(item.id)===id;})||(kind==='percent'&&(!Number.isFinite(pct)||pct<=0||pct>=100))||(kind==='fixed'&&(!Number.isFinite(fixed)||fixed<=0)))throw new Error('请核对分组、折扣数值并移除重复规则');groupIds.add(id);return {group_id:id,discount_type:kind,discount_percent:kind==='percent'?pct:0,fixed_discount:kind==='fixed'?fixed:0};},this);
+            payload = { name: name, color:this.form.color, remark:this.form.remark, status: Number(this.form.status), products: this.validatedProducts(this.form.products.filter(function(p){return Number(p.product_id)>0;})),group_rules:rules };
             if (payload.status !== 0 && payload.status !== 1) throw new Error('请选择等级状态');
           } catch (error) { this.formError = error.message; return; }
           this.saving = true; this.formError = '';

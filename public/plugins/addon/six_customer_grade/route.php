@@ -1,5 +1,6 @@
 <?php
 use think\facade\Route;
+Route::get('console/v1/customer-grade/me','\\addon\\six_customer_grade\\controller\\clientarea\\GradeController@overview')->append(['_plugin'=>'six_customer_grade','_controller'=>'grade','_action'=>'overview'])->middleware([\app\http\middleware\ParamFilter::class,\app\http\middleware\CheckHome::class]);
 
 // Public route middleware; only the native new-purchase quote response is adapted.
 app()->middleware->route(\addon\six_customer_grade\middleware\QuoteMiddleware::class);
@@ -10,6 +11,7 @@ Route::group(DIR_ADMIN.'/v1', function () {
         ['post','customer_grade/grade','createGrade','create_grade'],
         ['put','customer_grade/grade/:id','updateGrade','update_grade'],
         ['post','customer_grade/client/batch','batchClients','batch_clients'],
+        ['get','customer_grade/grade/:grade_id/members','gradeMembers','grade_members'],
         ['get','customer_grade/client/:client_id','clientGrade','client_grade'],
         ['put','customer_grade/client/:client_id','assignGrade','assign_grade'],
         ['delete','customer_grade/client/:client_id','revokeGrade','revoke_grade'],
