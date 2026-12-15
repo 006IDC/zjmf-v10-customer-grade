@@ -18,13 +18,13 @@
             { colKey: 'id', title: 'ID', width: 80 },
             { colKey: 'name', title: '等级名称', width: 180 },
             { colKey: 'status', title: '状态', width: 100 },
-            { colKey: 'products', title: '指定商品与减免比例', minWidth: 280, ellipsis: true },
+            { colKey: 'products', title: '适用范围与减免', minWidth: 280, ellipsis: true },
             { colKey: 'op', title: '操作', width: 160 }
           ],
           editVisible: false, toggleVisible: false, editingId: 0, toggleTarget: null,
           form: { name: '', color:'#2374c6', remark:'', status: 1, products: [],group_rules:[] }, formError: '', saving: false, rowKey: 0,
           productGroups:[], selectedGroup:null, groupPercent:10, groupLoading:false, groupError:'',
-          batchIds:'', batchSelectedIds:[], batchGradeId:null, batchSaving:false, batchError:'',
+          memberSeq:0, batchVisible:false, batchPlan:null, batchIds:'', batchSelectedIds:[], batchGradeId:null, batchSaving:false, batchError:'',
           memberGradeId:null,memberIds:[],memberPage:1,membersHasMore:false,membersLoading:false,membersError:'',
           clientId: null, client: null, clientError: '', clientLoading: false,
           clientKeyword: '', clientResults: [], selectedClientSearchId: null,
@@ -33,6 +33,19 @@
         };
       },
       computed: {
+        matrixColumns: function () {
+          var self=this, editable=this.$checkPermission('auth_six_customer_grade_update');
+          return [{colKey:'name',title:'二级商品分组',width:220,fixed:'left'}].concat(this.grades.map(function(grade){
+            return {
+              colKey:'grade_'+grade.id, title:grade.name+(Number(grade.status)===1?'':'（停用）'), minWidth:150,
+              cell:function(h,ctx) {
+                var text=self.matrixCell(grade,ctx.row.id);
+                if(!editable)return text;
+                return h('t-link',{props:{theme:'primary'},on:{click:function(){self.editGroup(grade,ctx.row);}}},[text==='—'?'添加规则':text]);
+              }
+            };
+          }));
+        },
         activeGrades: function () { return this.grades.filter(function (g) { return Number(g.status) === 1; }); }
       },
       created: function () { this.loadGrades(); this.loadGroups(); },
@@ -63,7 +76,35 @@
           }).join('；');
         },
         matrixCell:function(grade,id){var rule=(grade.group_rules||[]).find(function(r){return Number(r.group_id)===Number(id);});return rule?(rule.discount_type==='fixed'?'减 ¥'+Number(rule.fixed_discount).toFixed(2):'减 '+Number(rule.discount_percent).toFixed(2)+'%'):'—';},
-        loadMembers:async function(page){var id=Number(this.memberGradeId);if(!Number.isSafeInteger(id)||id<1){this.membersError='请先选择等级';return;}this.membersLoading=true;this.membersError='';try{var data=this.unwrap(await Axios.get('/customer_grade/grade/'+id+'/members',{params:{page:page}}));this.memberIds=data.ids||[];this.memberPage=page;this.membersHasMore=!!data.has_more;}catch(error){this.membersError=this.errorText(error,'客户列表加载失败');}finally{this.membersLoading=false;}},
+        editGroup: function (grade, group) {
+          this.openEdit(grade);
+          var rules=this.form.group_rules, id=Number(group.id);
+          var pos=rules.findIndex(function(g){return g.group_id===id;});
+          var row=pos<0?this.blankGroup():rules.splice(pos,1)[0];
+          row.group_id=id;
+          rules.unshift(row);
+        },
+        viewMember: function (id) {
+          if(this.clientSaving)return;
+          this.invalidateClientSearch();
+          this.clientId=Number(id);
+          this.tab='customers';
+          this.loadClient();
+        },
+        loadMembers: async function(page) {
+          var ticket=++this.memberSeq, id=Number(this.memberGradeId);
+          this.memberIds=[]; this.memberPage=page; this.membersHasMore=false;
+          this.membersLoading=false; this.membersError='';
+          if(!Number.isSafeInteger(id)||id<1){this.membersError='请先选择等级';return;}
+          this.membersLoading=true;
+          try {
+            var data=this.unwrap(await Axios.get('/customer_grade/grade/'+id+'/members',{params:{page:page}}));
+            if(ticket!==this.memberSeq)return;
+            this.memberIds=data.ids||[];this.membersHasMore=!!data.has_more;
+          }catch(error){
+            if(ticket===this.memberSeq)this.membersError=this.errorText(error,'客户列表加载失败');
+          }finally{if(ticket===this.memberSeq)this.membersLoading=false;}
+        },
         blankGroup:function(){return {key:++this.rowKey,group_id:null,discount_type:'percent',discount_percent:10,fixed_discount:0};},
         loadGroups: async function () {
           try { var data=this.unwrap(await Axios.get('/product/group/second')); this.productGroups=Array.isArray(data.list)?data.list.filter(function(g){return !Number(g.hidden);}):[]; }
@@ -77,7 +118,7 @@
             var data=this.unwrap(await Axios.get('/product',{params:{id:id,page:1,limit:501}}));
             if (!Array.isArray(data.list)||data.list.length>500||Number(data.count)>500) throw new Error('该分组超过 500 款商品，请缩小范围');
             var old=this.form.products.filter(function(p){return Number(p.product_id)>0;}),seen=new Set(old.map(function(p){return Number(p.product_id);})),fresh=[];
-            data.list.forEach(function(p){var pid=Number(p.id);if(!p.hidden&&!Number(p.product_id)&&Number.isSafeInteger(pid)&&pid>0&&!seen.has(pid)){var row=this.blankProduct();row.product_id=pid;row.discount_percent=percent;row.searchKeyword=String(p.name||'');fresh.push(row);seen.add(pid);}},this);
+            data.list.forEach(function(p){var pid=Number(p.id);if(Number(p.product_group_id_second)===id&&!Number(p.hidden)&&!Number(p.product_id)&&Number.isSafeInteger(pid)&&pid>0&&!seen.has(pid)){var row=this.blankProduct();row.product_id=pid;row.discount_percent=percent;row.searchKeyword=String(p.name||'');fresh.push(row);seen.add(pid);}},this);
             if (!fresh.length) throw new Error('分组内没有可添加的公开独立商品');
             if (old.length+fresh.length>500) throw new Error('单个等级最多配置 500 款商品');
             this.form.products=old.concat(fresh);
@@ -89,11 +130,19 @@
         batchApply: async function (revoke) {
           if(this.batchSaving)return;
           var parts=this.batchIds.split(/[,，\s]+/).filter(Boolean), ids=parts.map(Number).concat(this.batchSelectedIds.map(Number)), gradeId=revoke?0:Number(this.batchGradeId);
-          if(!ids.length||ids.length>100||ids.some(function(i){return !Number.isSafeInteger(i)||i<1;})||new Set(ids).size!==ids.length||(!revoke&&!this.activeGrades.some(function(g){return Number(g.id)===gradeId;}))){this.batchError='请填写 1 至 100 个不重复客户编号，并选择有效等级';return;}
+          if(parts.some(function(v){return !/^[1-9]\d*$/.test(v);})||!ids.length||ids.length>100||ids.some(function(i){return !Number.isSafeInteger(i)||i<1;})||new Set(ids).size!==ids.length||(!revoke&&!this.activeGrades.some(function(g){return Number(g.id)===gradeId;}))){this.batchError='请填写 1 至 100 个不重复客户编号，并选择有效等级';return;}
+          if(!revoke && this.competingProvider){this.batchError='请先停用其他等级折扣插件';return;}
+          this.batchError='';
+          this.batchPlan={ids:ids,gradeId:gradeId,action:revoke?'撤销等级':'授予「'+this.activeGrades.find(function(g){return Number(g.id)===gradeId;}).name+'」'};
+          this.batchVisible=true;
+        },
+        submitBatch: async function () {
+          if(this.batchSaving || !this.batchVisible || !this.batchPlan)return;
+          var ids=this.batchPlan.ids, gradeId=this.batchPlan.gradeId;
           this.batchSaving=true;this.batchError='';
-          try{var result=this.unwrap(await Axios.post('/customer_grade/client/batch',{client_ids:ids,grade_id:gradeId}));this.message('success','已处理 '+result.count+' 位客户');this.batchIds='';this.batchSelectedIds=[];if(this.client)await this.loadClient();}
+          try{var result=this.unwrap(await Axios.post('/customer_grade/client/batch',{client_ids:ids,grade_id:gradeId}));this.message('success','已处理 '+result.count+' 位客户');this.batchIds='';this.batchSelectedIds=[];if(this.memberGradeId)await this.loadMembers(1);if(this.client)await this.loadClient();}
           catch(error){this.batchError=this.errorText(error,'批量操作失败');}
-          finally{this.batchSaving=false;}
+          finally{this.batchSaving=false;this.batchVisible=false;this.batchPlan=null;}
         },
         loadGrades: async function () {
           this.loading = true; this.gradeError = '';
@@ -174,7 +223,9 @@
             if (!name || name.length > 80) throw new Error('请输入 1 至 80 字的等级名称');
             if(!/^#[0-9a-fA-F]{6}$/.test(this.form.color)||this.form.remark.length>200)throw new Error('代表色须为六位十六进制颜色，备注最多 200 字');
             var groupIds=new Set(),rules=this.form.group_rules.map(function(g){var id=Number(g.group_id),kind=g.discount_type||'percent',pct=Number(g.discount_percent),fixed=Number(g.fixed_discount);if(!Number.isSafeInteger(id)||id<1||groupIds.has(id)||!this.productGroups.some(function(item){return Number(item.id)===id;})||(kind==='percent'&&(!Number.isFinite(pct)||pct<=0||pct>=100))||(kind==='fixed'&&(!Number.isFinite(fixed)||fixed<=0)))throw new Error('请核对分组、折扣数值并移除重复规则');groupIds.add(id);return {group_id:id,discount_type:kind,discount_percent:kind==='percent'?pct:0,fixed_discount:kind==='fixed'?fixed:0};},this);
-            payload = { name: name, color:this.form.color, remark:this.form.remark, status: Number(this.form.status), products: this.validatedProducts(this.form.products.filter(function(p){return Number(p.product_id)>0;})),group_rules:rules };
+            payload = { name: name, color:this.form.color, remark:this.form.remark, status: Number(this.form.status), products: this.validatedProducts(this.form.products.filter(function(p){
+              return p.product_id!=null || p.discount_percent!=null || p.fixed_discount || p.searchKeyword;
+            })),group_rules:rules };
             if (payload.status !== 0 && payload.status !== 1) throw new Error('请选择等级状态');
           } catch (error) { this.formError = error.message; return; }
           this.saving = true; this.formError = '';

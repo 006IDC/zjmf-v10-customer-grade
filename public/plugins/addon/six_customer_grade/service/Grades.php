@@ -201,7 +201,7 @@ final class Grades
 
     public static function batchClients(array $ids, int $gradeId): array
     {
-        if (!$ids || count($ids)>100 || count($ids)!==count(array_unique($ids))) return self::failure('请选取 1 至 100 位不重复客户');
+        if ($gradeId<0 || !$ids || count($ids)>100 || count($ids)!==count(array_unique($ids))) return self::failure('请选取 1 至 100 位不重复客户');
         foreach ($ids as $id) if (!is_int($id) || $id<=0) return self::failure('客户编号无效');
         if ($gradeId>0) {
             if (self::competingProvider()!=='' || !Db::name('addon_six_customer_grade')->where('id',$gradeId)->where('status',1)->find())

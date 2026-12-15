@@ -49,7 +49,11 @@ final class GradeController extends PluginAdminBaseController
     }
     public function batchClients() {
         $ids=$this->request->param('client_ids');
-        $gradeId=(int)$this->request->param('grade_id',0);
+        // Revocation requires an explicit zero. Missing or malformed input must never revoke a grant.
+        $raw=$this->request->param('grade_id');
+        if ((!is_int($raw) && !is_string($raw)) || (string)(int)$raw !== (string)$raw)
+            return json(['status'=>400,'msg'=>'请选择目标等级或明确撤销等级']);
+        $gradeId=(int)$raw;
         if (!is_array($ids) || !$ids || count($ids)>100 || $gradeId<0 || ($gradeId>0 && !Access::allowed('assignGrade')) || ($gradeId===0 && !Access::allowed('revokeGrade'))) return $this->denied();
         foreach ($ids as $id) if (!is_int($id) || $id<=0 || $this->scopeDenied($id)) return $this->denied();
         return json(Grades::batchClients($ids,$gradeId));
