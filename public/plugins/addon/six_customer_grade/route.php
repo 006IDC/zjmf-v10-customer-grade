@@ -13,6 +13,9 @@ use think\facade\Route;
 \think\facade\Event::listen('model.app\\common\\model\\HostModel.BeforeUpdate', static function ($host) {
     \addon\six_customer_grade\service\AutoGrade::preserveNativeRenewal($host);
 });
+\think\facade\Event::listen('model.app\\common\\model\\HostModel.AfterRead', static function ($host) {
+    \addon\six_customer_grade\service\AutoGrade::syncNativeRenewalRead($host);
+});
 Route::get('console/v1/customer-grade/me','\\addon\\six_customer_grade\\controller\\clientarea\\GradeController@overview')->append(['_plugin'=>'six_customer_grade','_controller'=>'grade','_action'=>'overview'])->middleware([\app\http\middleware\ParamFilter::class,\app\http\middleware\CheckHome::class]);
 
 // Public route middleware; only the native new-purchase quote response is adapted.

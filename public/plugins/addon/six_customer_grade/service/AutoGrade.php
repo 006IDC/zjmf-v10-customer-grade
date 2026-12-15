@@ -218,6 +218,31 @@ final class AutoGrade
         }
     }
 
+    public static function syncNativeRenewalRead($host): void
+    {
+        static $busy=false;
+        if ($busy) return;
+        $data=$host->getData();
+        $hostId=(int)($data['id']??0);
+        $clientId=(int)($data['client_id']??0);
+        if ($hostId<1 || $clientId<1) return;
+        $request=request();
+        if (!in_array($request->method(),['GET','POST'],true)
+            || !preg_match('~(?:^|/)host/(\d+)/renew$~D',$request->pathinfo(),$match)
+            || (int)$match[1]!==$hostId) return;
+        $appName=app('http')->getName();
+        if (!(($appName==='home' && (int)($request->client_id??0)===$clientId)
+            || ($appName==='admin' && (int)($request->admin_id??0)>0))) return;
+        if (!Db::name('addon_six_customer_grade_renew_host')->where('host_id',$hostId)->find()
+            || !self::policy()['renew_enabled']) return;
+        $busy=true;
+        try {
+            self::syncClientRenew($clientId);
+            $fresh=Db::name('host')->where('id',$hostId)->value('renew_amount');
+            if ($fresh!==null) $host->renew_amount=$fresh;
+        } finally { $busy=false; }
+    }
+
     public static function preserveNativeRenewal($host): void
     {
         $data=$host->getData();

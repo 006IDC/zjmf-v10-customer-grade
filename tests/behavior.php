@@ -61,18 +61,21 @@ namespace {
     ]]]);
     $app->instance('db', $db);
     think\Model::setEvent($app->event);
-    foreach (['Schema', 'Grades', 'Quote'] as $name) {
+    foreach (['Schema', 'Grades', 'Quote', 'AutoGrade'] as $name) {
         require __DIR__.'/../public/plugins/addon/six_customer_grade/service/'.$name.'.php';
     }
     foreach (['plugin','plugin_hook','product','client','order','order_item','host',
         'addon_six_customer_grade','addon_six_customer_grade_product',
-        'addon_six_customer_grade_client','addon_six_customer_grade_application'] as $table) {
+        'addon_six_customer_grade_client','addon_six_customer_grade_application',
+        'addon_six_customer_grade_group','addon_six_customer_grade_policy',
+        'addon_six_customer_grade_tier','addon_six_customer_grade_renew_host',
+        'addon_six_customer_grade_auto_event','addon_six_customer_grade_auto_block'] as $table) {
         Db::execute('DROP TABLE IF EXISTS `fixture_'.$table.'`');
     }
     foreach ([
         'plugin'=>'id INT PRIMARY KEY AUTO_INCREMENT, module VARCHAR(20), name VARCHAR(100), status INT',
         'plugin_hook'=>'module VARCHAR(20), plugin VARCHAR(100), name VARCHAR(100), status INT',
-        'product'=>'id INT PRIMARY KEY, hidden INT, product_id INT',
+        'product'=>'id INT PRIMARY KEY, name VARCHAR(100) NOT NULL DEFAULT \'\', hidden INT, product_id INT, product_group_id INT NOT NULL DEFAULT 0',
         'client'=>'id INT PRIMARY KEY',
         'order'=>'id INT PRIMARY KEY, client_id INT, type VARCHAR(20), status VARCHAR(20), amount DECIMAL(12,2)',
         'order_item'=>'id INT PRIMARY KEY, order_id INT, client_id INT, host_id INT, product_id INT, type VARCHAR(20)',
