@@ -59,6 +59,7 @@ namespace {
         public function action() { return $this->routeName === 'quote' ? 'moduleCalculatePrice' : 'other'; }
         public function route($key) { return $key === 'id' ? '3' : null; }
         public function method() { return $this->method; }
+        public function pathinfo() { return '/console/v1/product/3/quote'; }
         public function param() { return $this->params; }
     }
     require __DIR__.'/../public/plugins/addon/six_customer_grade/service/Quote.php';
