@@ -72,7 +72,7 @@
         },
         productSummary: function (products) {
           return products.map(function (p) {
-            return '#' + p.product_id + ' · 减免 ' + (p.discount_type==='fixed' ? '¥'+Number(p.fixed_discount).toFixed(2) : Number(p.discount_percent).toFixed(2)+'%');
+            return (p.product_name ? p.product_name+' ' : '') + '#' + p.product_id + ' · 减免 ' + (p.discount_type==='fixed' ? '¥'+Number(p.fixed_discount).toFixed(2) : Number(p.discount_percent).toFixed(2)+'%');
           }).join('；');
         },
         matrixCell:function(grade,id){var rule=(grade.group_rules||[]).find(function(r){return Number(r.group_id)===Number(id);});return rule?(rule.discount_type==='fixed'?'减 ¥'+Number(rule.fixed_discount).toFixed(2):'减 '+Number(rule.discount_percent).toFixed(2)+'%'):'—';},
@@ -168,7 +168,7 @@
             group_rules:(grade.group_rules||[]).map(function(g){return {key:++this.rowKey,group_id:Number(g.group_id),discount_type:g.discount_type||'percent',discount_percent:Number(g.discount_percent),fixed_discount:Number(g.fixed_discount)};},this),
             products: (grade.products || []).map(function (p) {
               return { key: ++this.rowKey, product_id: Number(p.product_id), discount_percent: Number(p.discount_percent),discount_type:p.discount_type||'percent',fixed_discount:Number(p.fixed_discount||0),
-                searchKeyword: '', searchResults: [], selectedSearchId: null, searchError: '', searchLoading: false, searchSeq: 0 };
+                searchKeyword: String(p.product_name||''), searchResults: [], selectedSearchId: null, searchError: '', searchLoading: false, searchSeq: 0 };
             }, this) };
           this.formError = ''; this.editVisible = true;
         },

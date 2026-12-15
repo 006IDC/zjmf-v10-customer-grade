@@ -37,9 +37,12 @@ final class Grades
             ->whereIn('grade_id',array_column($grades,'id'))
             ->field('grade_id,product_id,discount_percent,discount_type,fixed_discount')
             ->order('product_id','asc')->select()->toArray() : [];
+        $names = $products ? Db::name('product')->whereIn('id', array_unique(array_column($products, 'product_id')))
+            ->column('name', 'id') : [];
         $byGrade = [];
         foreach ($products as $product) {
             $gradeId = (int)$product['grade_id'];
+            $product['product_name'] = $names[(int)$product['product_id']] ?? '';
             unset($product['grade_id']);
             $byGrade[$gradeId][] = $product;
         }
@@ -115,7 +118,7 @@ final class Grades
         }
         $groupRows=[];
         foreach($groupInput as $rule) {
-            if(!is_array($rule))return self::failure('分组规则格式无效');
+            if(!is_array($rule)||!ctype_digit((string)($rule['group_id']??'')))return self::failure('分组规则格式无效');
             $gid=(int)($rule['group_id']??0);$kind=(string)($rule['discount_type']??'percent');$percent=(string)($rule['discount_percent']??'0');$fixed=(string)($rule['fixed_discount']??'0');
             if($gid<=0||isset($groupRows[$gid])||!in_array($kind,['percent','fixed'],true)
                 || ($kind==='percent'&&(!preg_match('/^[0-9]{1,2}(?:\.[0-9]{1,2})?$/D',$percent)||bccomp($percent,'0',2)<=0||bccomp($percent,'100',2)>=0))
