@@ -21,9 +21,10 @@ namespace think\facade {
             return self::$registry[$field];
         }
         public function getTable() { return 'test_' . $this->table; }
+        public static function query($sql) { return [['Field'=>'id'],['Field'=>'name'],['Field'=>'status']]; }
         public static function execute($sql, $params = [])
         {
-            if (!preg_match('/^(?:CREATE TABLE IF NOT EXISTS)\b/i', ltrim($sql))
+            if (!preg_match('/^(?:CREATE TABLE IF NOT EXISTS|ALTER TABLE)\b/i', ltrim($sql))
                 || strpos($sql, 'addon_six_customer_grade') === false) {
                 throw new \RuntimeException('Unexpected upgrade SQL');
             }

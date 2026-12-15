@@ -57,5 +57,12 @@ final class Schema
         ] as $sql) {
             Db::execute(strtr($sql, $tables));
         }
+        $columns = Db::query('SHOW COLUMNS FROM '.self::table('addon_six_customer_grade'));
+        $names = array_column($columns, 'Field');
+        if (!in_array('color', $names, true)) Db::execute('ALTER TABLE '.self::table('addon_six_customer_grade')." ADD COLUMN `color` char(7) NOT NULL DEFAULT '#2374c6'");
+        if (!in_array('remark', $names, true)) Db::execute('ALTER TABLE '.self::table('addon_six_customer_grade')." ADD COLUMN `remark` varchar(200) NOT NULL DEFAULT ''");
+        $productColumns = array_column(Db::query('SHOW COLUMNS FROM '.self::table('addon_six_customer_grade_product')), 'Field');
+        if (!in_array('discount_type',$productColumns,true)) Db::execute('ALTER TABLE '.self::table('addon_six_customer_grade_product')." ADD COLUMN `discount_type` varchar(8) NOT NULL DEFAULT 'percent'");
+        if (!in_array('fixed_discount',$productColumns,true)) Db::execute('ALTER TABLE '.self::table('addon_six_customer_grade_product')." ADD COLUMN `fixed_discount` decimal(12,2) NOT NULL DEFAULT 0");
     }
 }

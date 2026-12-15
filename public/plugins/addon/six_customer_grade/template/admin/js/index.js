@@ -22,7 +22,9 @@
             { colKey: 'op', title: '操作', width: 160 }
           ],
           editVisible: false, toggleVisible: false, editingId: 0, toggleTarget: null,
-          form: { name: '', status: 1, products: [] }, formError: '', saving: false, rowKey: 0,
+          form: { name: '', color:'#2374c6', remark:'', status: 1, products: [] }, formError: '', saving: false, rowKey: 0,
+          productGroups:[], selectedGroup:null, groupPercent:10, groupLoading:false, groupError:'',
+          batchIds:'', batchSelectedIds:[], batchGradeId:null, batchSaving:false, batchError:'',
           clientId: null, client: null, clientError: '', clientLoading: false,
           clientKeyword: '', clientResults: [], selectedClientSearchId: null,
           clientSearchError: '', clientSearchLoading: false, clientSearchSeq: 0, clientReadSeq: 0,
@@ -32,7 +34,7 @@
       computed: {
         activeGrades: function () { return this.grades.filter(function (g) { return Number(g.status) === 1; }); }
       },
-      created: function () { this.loadGrades(); },
+      created: function () { this.loadGrades(); this.loadGroups(); },
       methods: {
         message: function (type, text) {
           if (this.$message && typeof this.$message[type] === 'function') this.$message[type](text);
@@ -56,8 +58,38 @@
         },
         productSummary: function (products) {
           return products.map(function (p) {
-            return '#' + p.product_id + ' · 减免 ' + Number(p.discount_percent).toFixed(2) + '%';
+            return '#' + p.product_id + ' · 减免 ' + (p.discount_type==='fixed' ? '¥'+Number(p.fixed_discount).toFixed(2) : Number(p.discount_percent).toFixed(2)+'%');
           }).join('；');
+        },
+        loadGroups: async function () {
+          try { var data=this.unwrap(await Axios.get('/product/group/second')); this.productGroups=Array.isArray(data.list)?data.list.filter(function(g){return !Number(g.hidden);}):[]; }
+          catch(error) { this.groupError=this.searchErrorText(error); }
+        },
+        addGroupProducts: async function () {
+          var id=Number(this.selectedGroup), percent=Number(this.groupPercent);
+          if (!Number.isSafeInteger(id)||id<1||!Number.isFinite(percent)||percent<=0||percent>=100) {this.groupError='请选择商品分组与有效减免比例';return;}
+          this.groupLoading=true;this.groupError='';
+          try {
+            var data=this.unwrap(await Axios.get('/product',{params:{id:id,page:1,limit:501}}));
+            if (!Array.isArray(data.list)||data.list.length>500||Number(data.count)>500) throw new Error('该分组超过 500 款商品，请缩小范围');
+            var old=this.form.products.filter(function(p){return Number(p.product_id)>0;}),seen=new Set(old.map(function(p){return Number(p.product_id);})),fresh=[];
+            data.list.forEach(function(p){var pid=Number(p.id);if(!p.hidden&&!Number(p.product_id)&&Number.isSafeInteger(pid)&&pid>0&&!seen.has(pid)){var row=this.blankProduct();row.product_id=pid;row.discount_percent=percent;row.searchKeyword=String(p.name||'');fresh.push(row);seen.add(pid);}},this);
+            if (!fresh.length) throw new Error('分组内没有可添加的公开独立商品');
+            if (old.length+fresh.length>500) throw new Error('单个等级最多配置 500 款商品');
+            this.form.products=old.concat(fresh);
+            var added=fresh.length;
+            this.message('success','已加入 '+added+' 款商品，保存后才会生效');
+          }catch(error){this.groupError=error.message||this.errorText(error,'商品加载失败');}
+          finally{this.groupLoading=false;}
+        },
+        batchApply: async function (revoke) {
+          if(this.batchSaving)return;
+          var parts=this.batchIds.split(/[,，\s]+/).filter(Boolean), ids=parts.map(Number).concat(this.batchSelectedIds.map(Number)), gradeId=revoke?0:Number(this.batchGradeId);
+          if(!ids.length||ids.length>100||ids.some(function(i){return !Number.isSafeInteger(i)||i<1;})||new Set(ids).size!==ids.length||(!revoke&&!this.activeGrades.some(function(g){return Number(g.id)===gradeId;}))){this.batchError='请填写 1 至 100 个不重复客户编号，并选择有效等级';return;}
+          this.batchSaving=true;this.batchError='';
+          try{var result=this.unwrap(await Axios.post('/customer_grade/client/batch',{client_ids:ids,grade_id:gradeId}));this.message('success','已处理 '+result.count+' 位客户');this.batchIds='';this.batchSelectedIds=[];if(this.client)await this.loadClient();}
+          catch(error){this.batchError=this.errorText(error,'批量操作失败');}
+          finally{this.batchSaving=false;}
         },
         loadGrades: async function () {
           this.loading = true; this.gradeError = '';
@@ -70,17 +102,18 @@
             this.gradeError = this.errorText(error, error.message || '等级加载失败，请重试');
           } finally { this.loading = false; }
         },
-        blankProduct: function () { return { key: ++this.rowKey, product_id: null, discount_percent: null,
+        previewDiscount:function(p){return Math.min(100,p.discount_type==='fixed'?Number(p.fixed_discount||0):Number(p.discount_percent||0)).toFixed(2);},
+        blankProduct: function () { return { key: ++this.rowKey, product_id: null, discount_percent: null,discount_type:'percent',fixed_discount:0,
           searchKeyword: '', searchResults: [], selectedSearchId: null, searchError: '', searchLoading: false, searchSeq: 0 }; },
         openCreate: function () {
-          this.editingId = 0; this.form = { name: '', status: 1, products: [this.blankProduct()] };
+          this.editingId = 0; this.form = { name: '', color:'#2374c6', remark:'', status: 1, products: [this.blankProduct()] };
           this.formError = ''; this.editVisible = true;
         },
         openEdit: function (grade) {
           this.editingId = Number(grade.id);
-          this.form = { name: String(grade.name || ''), status: Number(grade.status),
+          this.form = { name: String(grade.name || ''), color:String(grade.color||'#2374c6'), remark:String(grade.remark||''), status: Number(grade.status),
             products: (grade.products || []).map(function (p) {
-              return { key: ++this.rowKey, product_id: Number(p.product_id), discount_percent: Number(p.discount_percent),
+              return { key: ++this.rowKey, product_id: Number(p.product_id), discount_percent: Number(p.discount_percent),discount_type:p.discount_type||'percent',fixed_discount:Number(p.fixed_discount||0),
                 searchKeyword: '', searchResults: [], selectedSearchId: null, searchError: '', searchLoading: false, searchSeq: 0 };
             }, this) };
           this.formError = ''; this.editVisible = true;
@@ -120,11 +153,12 @@
           return rows.map(function (row) {
             var id = Number(row.product_id), text = String(row.discount_percent), percent = Number(text);
             if (!Number.isSafeInteger(id) || id <= 0) throw new Error('请填写有效的商品 ID');
-            if (!/^[0-9]+(?:\.[0-9]{1,2})?$/.test(text) || !Number.isFinite(percent) || percent <= 0 || percent >= 100)
-              throw new Error('减免比例须大于 0%、小于 100%，且最多两位小数');
+            var kind=row.discount_type||'percent',fixed=String(row.fixed_discount),value=Number(fixed);
+            if(kind==='percent'&&(!/^[0-9]+(?:\.[0-9]{1,2})?$/.test(text)||!Number.isFinite(percent)||percent<=0||percent>=100))throw new Error('减免比例须大于 0%、小于 100%，且最多两位小数');
+            if(kind==='fixed'&&(!/^[0-9]{1,10}(?:\.[0-9]{1,2})?$/.test(fixed)||!Number.isFinite(value)||value<=0))throw new Error('固定减免金额须大于零，且最多两位小数');
             if (seen[id]) throw new Error('同一商品只能填写一次');
             seen[id] = true;
-            return { product_id: id, discount_percent: Number(percent.toFixed(2)) };
+            return { product_id: id, discount_percent: kind==='fixed'?0:Number(percent.toFixed(2)),discount_type:kind,fixed_discount:kind==='fixed'?Number(value.toFixed(2)):0 };
           });
         },
         saveGrade: async function () {
@@ -133,7 +167,8 @@
           try {
             var name = this.form.name.trim();
             if (!name || name.length > 80) throw new Error('请输入 1 至 80 字的等级名称');
-            payload = { name: name, status: Number(this.form.status), products: this.validatedProducts(this.form.products) };
+            if(!/^#[0-9a-fA-F]{6}$/.test(this.form.color)||this.form.remark.length>200)throw new Error('代表色须为六位十六进制颜色，备注最多 200 字');
+            payload = { name: name, color:this.form.color, remark:this.form.remark, status: Number(this.form.status), products: this.validatedProducts(this.form.products) };
             if (payload.status !== 0 && payload.status !== 1) throw new Error('请选择等级状态');
           } catch (error) { this.formError = error.message; return; }
           this.saving = true; this.formError = '';

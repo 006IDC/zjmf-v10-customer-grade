@@ -38,6 +38,13 @@ final class GradeController extends PluginAdminBaseController
         if ($this->scopeDenied($clientId)) return json(['status'=>400,'msg'=>lang('permission_denied')]);
         return json(Grades::revoke($clientId));
     }
+    public function batchClients() {
+        $ids=$this->request->param('client_ids');
+        $gradeId=(int)$this->request->param('grade_id',0);
+        if (!is_array($ids) || !$ids || count($ids)>100 || $gradeId<0 || ($gradeId>0 && !Access::allowed('assignGrade')) || ($gradeId===0 && !Access::allowed('revokeGrade'))) return $this->denied();
+        foreach ($ids as $id) if (!is_int($id) || $id<=0 || $this->scopeDenied($id)) return $this->denied();
+        return json(Grades::batchClients($ids,$gradeId));
+    }
     private function denied()
     {
         return json(['status'=>404,'msg'=>lang('permission_denied')]);

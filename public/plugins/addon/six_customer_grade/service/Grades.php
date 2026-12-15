@@ -35,7 +35,7 @@ final class Grades
         $grades = Db::name('addon_six_customer_grade')->order('id','desc')->select()->toArray();
         $products = $grades ? Db::name('addon_six_customer_grade_product')
             ->whereIn('grade_id',array_column($grades,'id'))
-            ->field('grade_id,product_id,discount_percent')
+            ->field('grade_id,product_id,discount_percent,discount_type,fixed_discount')
             ->order('product_id','asc')->select()->toArray() : [];
         $byGrade = [];
         foreach ($products as $product) {
@@ -73,33 +73,40 @@ final class Grades
     public static function save(array $input, int $id = 0): array
     {
         $name = trim((string)($input['name'] ?? ''));
+        $color = (string)($input['color'] ?? '#2374c6');
+        $remark = trim((string)($input['remark'] ?? ''));
         $status = $input['status'] ?? null;
         if ($id > 0 && !array_key_exists('products',$input) && !array_key_exists('name',$input)
             && in_array($status,[0,1,'0','1'],true)) {
             return self::changeStatus($id, (int)$status);
         }
         $products = $input['products'] ?? null;
-        if ($name === '' || mb_strlen($name) > 100 || !in_array($status,[0,1,'0','1'],true)
+        if ($name === '' || mb_strlen($name) > 100 || !preg_match('/^#[0-9a-fA-F]{6}$/D',$color)
+            || mb_strlen($remark)>200 || !in_array($status,[0,1,'0','1'],true)
             || !is_array($products) || count($products) > 500) {
             return self::failure('等级名称、状态或商品折扣格式无效');
         }
         $rows = [];
         foreach ($products as $product) {
+            if (!is_array($product)) return self::failure('商品折扣格式无效');
+            $kind=(string)($product['discount_type']??'percent');
+            $fixed=(string)($product['fixed_discount']??'0');
             if (!is_array($product) || !ctype_digit((string)($product['product_id'] ?? ''))
-                || !preg_match('/^(?:[1-9]?[0-9](?:\.[0-9]{1,2})?|99(?:\.0{1,2})?)$/D',
-                    (string)($product['discount_percent'] ?? ''))) {
+                || !in_array($kind,['percent','fixed'],true)
+                || ($kind==='percent' && !preg_match('/^(?:[1-9]?[0-9](?:\.[0-9]{1,2})?|99(?:\.0{1,2})?)$/D',(string)($product['discount_percent'] ?? '')))
+                || ($kind==='fixed' && (!preg_match('/^[0-9]{1,10}(?:\.[0-9]{1,2})?$/D',$fixed)||bccomp($fixed,'0',2)<=0))) {
                 return self::failure('商品 ID 或减免比例无效');
             }
             $pid = (int)$product['product_id'];
-            $percent = (string)$product['discount_percent'];
-            if ($pid <= 0 || (float)$percent <= 0 || (float)$percent >= 100 || isset($rows[$pid])) {
+            $percent = (string)($product['discount_percent']??'0');
+            if ($pid <= 0 || ($kind==='percent' && ((float)$percent <= 0 || (float)$percent >= 100)) || isset($rows[$pid])) {
                 return self::failure('商品 ID 重复或减免比例越界');
             }
             $existing = ProductModel::where('id',$pid)->where('hidden',0)->find();
             if (!$existing || !empty($existing['product_id'])) {
                 return self::failure('商品不存在、已隐藏或不是独立可售商品');
             }
-            $rows[$pid] = ['product_id'=>$pid,'discount_percent'=>$percent];
+            $rows[$pid] = ['product_id'=>$pid,'discount_percent'=>$kind==='fixed'?'0':$percent,'discount_type'=>$kind,'fixed_discount'=>$kind==='fixed'?$fixed:'0'];
         }
         if ((int)$status === 1) {
             if (!$rows) return self::failure('启用的等级必须指定商品');
@@ -114,11 +121,11 @@ final class Grades
                     Db::rollback(); return self::failure('等级不存在');
                 }
                 Db::name('addon_six_customer_grade')->where('id',$id)
-                    ->update(['name'=>$name,'status'=>(int)$status,'update_time'=>$now]);
+                    ->update(['name'=>$name,'color'=>$color,'remark'=>$remark,'status'=>(int)$status,'update_time'=>$now]);
                 Db::name('addon_six_customer_grade_product')->where('grade_id',$id)->delete();
             } else {
                 $id = (int)Db::name('addon_six_customer_grade')->insertGetId([
-                    'name'=>$name,'status'=>(int)$status,'create_time'=>$now,'update_time'=>$now]);
+                    'name'=>$name,'color'=>$color,'remark'=>$remark,'status'=>(int)$status,'create_time'=>$now,'update_time'=>$now]);
             }
             foreach ($rows as $row) Db::name('addon_six_customer_grade_product')
                 ->insert(['grade_id'=>$id] + $row);
@@ -165,13 +172,31 @@ final class Grades
         return ['status'=>200,'msg'=>'success','data'=>['client_id'=>$clientId,'grade_id'=>0]];
     }
 
+    public static function batchClients(array $ids, int $gradeId): array
+    {
+        if (!$ids || count($ids)>100 || count($ids)!==count(array_unique($ids))) return self::failure('请选取 1 至 100 位不重复客户');
+        foreach ($ids as $id) if (!is_int($id) || $id<=0) return self::failure('客户编号无效');
+        if ($gradeId>0) {
+            if (self::competingProvider()!=='' || !Db::name('addon_six_customer_grade')->where('id',$gradeId)->where('status',1)->find())
+                return self::failure('请选择当前可用的等级');
+        }
+        return Db::transaction(static function () use ($ids,$gradeId) {
+            if (Db::name('client')->whereIn('id',$ids)->count()!==count($ids)) return self::failure('所选客户有不存在的记录');
+            foreach ($ids as $id) {
+                if ($gradeId>0) Db::execute('INSERT INTO '.Schema::table('addon_six_customer_grade_client').' (`client_id`,`grade_id`,`update_time`) VALUES (?,?,?) ON DUPLICATE KEY UPDATE `grade_id`=VALUES(`grade_id`),`update_time`=VALUES(`update_time`)',[$id,$gradeId,time()]);
+                else Db::name('addon_six_customer_grade_client')->where('client_id',$id)->delete();
+            }
+            return ['status'=>200,'msg'=>'success','data'=>['count'=>count($ids),'grade_id'=>$gradeId]];
+        });
+    }
+
     private static function eligible(int $clientId, int $productId): ?array
     {
         if ($clientId <= 0 || $productId <= 0) return null;
         return Db::name('addon_six_customer_grade_client')->alias('a')
             ->join('addon_six_customer_grade g','g.id=a.grade_id')
             ->join('addon_six_customer_grade_product p','p.grade_id=g.id')
-            ->field('g.id grade_id,g.name,p.discount_percent')
+            ->field('g.id grade_id,g.name,p.discount_percent,p.discount_type,p.fixed_discount')
             ->where('a.client_id',$clientId)->where('p.product_id',$productId)
             ->where('g.status',1)->find();
     }
@@ -217,7 +242,9 @@ final class Grades
         if (!$grade) return self::failure('not applicable');
         if (self::competingProvider() !== '') return self::failure('not applicable');
         $amount = bcadd((string)$event['amount'], '0', 2);
-        $discount = bcdiv(bcmul($amount, (string)$grade['discount_percent'], 4), '100', 2);
+        $discount = ($grade['discount_type']??'percent')==='fixed'
+            ? (bccomp((string)$grade['fixed_discount'],$amount,2)>0?$amount:(string)$grade['fixed_discount'])
+            : bcdiv(bcmul($amount, (string)$grade['discount_percent'], 4), '100', 2);
         if (bccomp($discount,'0',2) <= 0) return self::failure('not applicable');
         if (self::$capturing) self::$capturedQuotes[] = [
             'client_id'=>$clientId,'product_id'=>$productId,'discount'=>$discount,

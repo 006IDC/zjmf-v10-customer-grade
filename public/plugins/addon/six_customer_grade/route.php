@@ -9,6 +9,7 @@ Route::group(DIR_ADMIN.'/v1', function () {
         ['get','customer_grade/grade','gradeList','grade_list'],
         ['post','customer_grade/grade','createGrade','create_grade'],
         ['put','customer_grade/grade/:id','updateGrade','update_grade'],
+        ['post','customer_grade/client/batch','batchClients','batch_clients'],
         ['get','customer_grade/client/:client_id','clientGrade','client_grade'],
         ['put','customer_grade/client/:client_id','assignGrade','assign_grade'],
         ['delete','customer_grade/client/:client_id','revokeGrade','revoke_grade'],

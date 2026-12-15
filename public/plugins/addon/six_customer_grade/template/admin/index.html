@@ -52,19 +52,33 @@
           <t-button theme="default" :disabled="!client.grade_id || clientSaving" :loading="clientSaving" @click="revokeClient" v-permission="'auth_six_customer_grade_revoke'">撤销等级</t-button>
         </t-space>
       </div>
+      <t-divider>批量调整客户等级</t-divider>
+      <p>填写已核对的客户编号，最多 100 位。提交前逐一检查客户查看权限，任一客户不合格时整批不处理。</p>
+      <t-select v-if="clientResults.length" v-model="batchSelectedIds" multiple filterable placeholder="从上方搜索结果选择客户" style="width:400px"><t-option v-for="item in clientResults" :key="item.id" :value="item.id" :label="item.label"></t-option></t-select>
+      <t-input v-model="batchIds" placeholder="客户编号，以逗号分隔" style="max-width:500px"></t-input>
+      <t-select v-model="batchGradeId" placeholder="选择目标等级" style="width:230px"><t-option v-for="grade in activeGrades" :key="grade.id" :value="Number(grade.id)" :label="grade.name"></t-option></t-select>
+      <t-button :loading="batchSaving" @click="batchApply(false)" v-permission="'auth_six_customer_grade_assign'">批量授予</t-button>
+      <t-button :loading="batchSaving" @click="batchApply(true)" v-permission="'auth_six_customer_grade_revoke'">批量撤销</t-button>
+      <p v-if="batchError" role="alert">{{batchError}}</p>
       </t-tab-panel>
      </t-tabs>
     </t-card>
 
     <t-dialog :visible.sync="editVisible" :header="editingId ? '编辑等级' : '新建等级'" width="700px" :close-on-overlay-click="false">
       <t-space break-line align="center" style="margin:8px 0"><label for="grade-name">等级名称</label><t-input id="grade-name" v-model="form.name" :maxlength="80" placeholder="例如：合作客户"></t-input></t-space>
+      <t-space break-line align="center" style="margin:8px 0"><label>代表色</label><t-input v-model="form.color" placeholder="#2374c6" style="width:120px"></t-input><span :style="{background:form.color,display:'inline-block',width:'22px',height:'22px'}"></span><label>备注</label><t-input v-model="form.remark" :maxlength="200" style="width:260px"></t-input></t-space>
       <t-space break-line align="center" style="margin:8px 0"><label>状态</label><t-switch v-model="form.status" :custom-value="[1,0]"></t-switch><span>{{Number(form.status) === 1 ? '使用中' : '已停用'}}</span></t-space>
       <t-alert style="margin:16px 0" message="逐项填写已知商品 ID 与减免比例（%）。10 表示减免 10%；每个商品只能填一次。未填写的商品不享受该等级优惠。"></t-alert>
+      <t-space break-line align="center" style="margin:12px 0"><label>从原生商品分组添加</label><t-select v-model="selectedGroup" placeholder="选择二级分组" style="width:250px"><t-option v-for="group in productGroups" :key="group.id" :value="Number(group.id)" :label="group.name"></t-option></t-select><t-input-number v-model="groupPercent" :min="0.01" :max="99.99" :decimal-places="2" placeholder="减免 %"></t-input-number><t-button :loading="groupLoading" @click="addGroupProducts">添加分组商品</t-button></t-space>
+      <p v-if="groupError" role="alert">{{groupError}}</p>
+      <p v-if="form.products.length">按 100 元原价示例，首个商品减免 {{previewDiscount(form.products[0])}} 元，应付 {{(100-Number(previewDiscount(form.products[0]))).toFixed(2)}} 元。实际订单按 V10 报价与优惠叠加规则计算。</p>
       <div v-for="(product, index) in form.products" :key="product.key" style="margin:12px 0">
         <t-space break-line align="center" style="margin:8px 0">
           <label>商品 {{index + 1}}</label>
           <t-input-number v-model="product.product_id" :min="1" :decimal-places="0" placeholder="商品 ID"></t-input-number>
-          <t-input-number v-model="product.discount_percent" :min="0.01" :max="99.99" :decimal-places="2" placeholder="减免比例 %"></t-input-number>
+          <t-select v-model="product.discount_type" style="width:120px"><t-option value="percent" label="按比例减免"></t-option><t-option value="fixed" label="固定金额减免"></t-option></t-select>
+          <t-input-number v-if="product.discount_type==='percent'" v-model="product.discount_percent" :min="0.01" :max="99.99" :decimal-places="2" placeholder="减免比例 %"></t-input-number>
+          <t-input-number v-else v-model="product.fixed_discount" :min="0.01" :decimal-places="2" placeholder="减免金额 元"></t-input-number>
           <t-button theme="default" variant="text" @click="removeProduct(index)">移除</t-button>
         </t-space>
         <t-space break-line align="center" style="margin:8px 0">

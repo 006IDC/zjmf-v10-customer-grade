@@ -15,8 +15,8 @@ return [[
         ['title'=>'auth_six_customer_grade_update','url'=>'','description'=>'修改与停用等级',
          'auth_rule'=>['addon\six_customer_grade\controller\GradeController::updateGrade']],
         ['title'=>'auth_six_customer_grade_assign','url'=>'','description'=>'授予客户等级',
-         'auth_rule'=>['addon\six_customer_grade\controller\GradeController::assignGrade']],
+         'auth_rule'=>['addon\six_customer_grade\controller\GradeController::assignGrade','addon\six_customer_grade\controller\GradeController::batchClients']],
         ['title'=>'auth_six_customer_grade_revoke','url'=>'','description'=>'撤销客户等级',
-         'auth_rule'=>['addon\six_customer_grade\controller\GradeController::revokeGrade']],
+         'auth_rule'=>['addon\six_customer_grade\controller\GradeController::revokeGrade','addon\six_customer_grade\controller\GradeController::batchClients']],
     ],
 ]];

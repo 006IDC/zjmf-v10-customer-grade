@@ -4,6 +4,7 @@ namespace think\facade {
     final class Db {
         public static $competing = '';
         public static $status = 1;
+        public static $fixed = false;
         public static function transaction($callback) { return $callback(); }
         public static function name($name) { return new Query($name); }
     }
@@ -38,7 +39,7 @@ namespace think\facade {
         public function find() {
             if ($this->name==='addon_six_customer_grade') return ['id'=>5,'status'=>Db::$status];
             return $this->name==='addon_six_customer_grade_client' && $this->productId===2
-                ? ['grade_id'=>5,'name'=>'Gold','discount_percent'=>$this->clientId===9 ? '5' : '10'] : null;
+                ? ['grade_id'=>5,'name'=>'Gold','discount_percent'=>$this->clientId===9 ? '5' : '10','discount_type'=>Db::$fixed?'fixed':'percent','fixed_discount'=>'12.34'] : null;
         }
     }
 }
@@ -99,6 +100,12 @@ namespace {
     }
     if ($grade::quote(['client_id'=>0]+$member)['status']===200) throw new \RuntimeException('missing customer');
     echo 'PASS native quote uses the specified customer'.PHP_EOL;
+    \think\facade\Db::$fixed=true;
+    if (($grade::quote($member)['data']['discount']??null)!=='12.34'
+        || ($grade::quote(['amount'=>'5.00']+$member)['data']['discount']??null)!=='5.00')
+        throw new \RuntimeException('fixed discount must cap at actual order amount');
+    \think\facade\Db::$fixed=false;
+    echo 'PASS fixed amount quote and price cap'.PHP_EOL;
     $base=['qty'=>1,'price'=>'100','config_options'=>[],'sub_host'=>[['price'=>'10']]];
     foreach (['no_grade'=>[['product_id'=>1]+$base],
         'grade_subhost'=>[['product_id'=>2]+$base],
