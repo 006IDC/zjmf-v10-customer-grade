@@ -149,7 +149,37 @@ async function toggleStatus() {
     assert.equal(sent.body.status, 1-status);
   }
 }
+async function confirmBatch() {
+  let view;
+  const writes = [], reads = [];
+  function Vue(o) {
+    view = Object.assign({activeGrades:[{id:5,name:'合作客户'}]},o.data(),o.methods);
+    return {$mount() {}};
+  }
+  const window={}, Axios = {
+    post: async (url, body) => {writes.push(body);return {data:{status:200,data:{count:2}}};},
+    get: () => new Promise(resolve=>reads.push(ids=>resolve({data:{status:200,data:{ids}}})))
+  };
+  vm.runInNewContext(source,{window,document:{querySelector:()=>({})},Vue,Axios,comConfig:{}});
+  window.onload();
+  view.batchIds='1e2,8';view.batchGradeId=5;
+  await view.batchApply(false);
+  assert.equal(view.batchVisible,false);
+  view.batchIds='10,20';
+  await view.batchApply(false);
+  assert.equal(writes.length,0);
+  view.batchIds='2,3'; // the dialog snapshot remains authoritative
+  await Promise.all([view.submitBatch(),view.submitBatch()]);
+  assert.equal(writes.length,1);
+  assert.equal(JSON.stringify(writes[0]),'{"client_ids":[10,20],"grade_id":5}');
+  view.memberGradeId=1; const old=view.loadMembers(1);
+  view.memberGradeId=2; const latest=view.loadMembers(1);
+  reads[1]([10]); await latest;
+  reads[0]([2]); await old;
+  assert.deepEqual(view.memberIds,[10]);
+}
 Promise.all([
+  confirmBatch(),
   toggleStatus(),
   scenario('assign', false, false, true), scenario('revoke', false, false, true),
   competingProvider(),

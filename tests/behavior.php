@@ -19,6 +19,11 @@ namespace app\common\model {
                 'client_id'=>101, 'product_id'=>$input['product_id'],
                 'scene'=>'host', 'amount'=>self::$amount,
             ]);
+            // V10 quotes renewal alongside the first term even on a new order.
+            \addon\six_customer_grade\service\Grades::quote([
+                'client_id'=>101, 'product_id'=>$input['product_id'],
+                'scene'=>'renew', 'amount'=>self::$amount,
+            ]);
             $unit = $discount['data']['discount'] ?? '0.00';
             $gradeTotal=bcmul($unit, (string)($qty-(self::$partial && $qty>1 ? 1 : 0)), 2);
             return ['status'=>200, 'data'=>[
@@ -61,18 +66,21 @@ namespace {
     ]]]);
     $app->instance('db', $db);
     think\Model::setEvent($app->event);
-    foreach (['Schema', 'Grades', 'Quote'] as $name) {
+    foreach (['Schema', 'Grades', 'Quote', 'AutoGrade'] as $name) {
         require __DIR__.'/../public/plugins/addon/six_customer_grade/service/'.$name.'.php';
     }
     foreach (['plugin','plugin_hook','product','client','order','order_item','host',
         'addon_six_customer_grade','addon_six_customer_grade_product',
-        'addon_six_customer_grade_client','addon_six_customer_grade_application'] as $table) {
+        'addon_six_customer_grade_client','addon_six_customer_grade_application',
+        'addon_six_customer_grade_group','addon_six_customer_grade_policy',
+        'addon_six_customer_grade_tier','addon_six_customer_grade_renew_host',
+        'addon_six_customer_grade_auto_event','addon_six_customer_grade_auto_block'] as $table) {
         Db::execute('DROP TABLE IF EXISTS `fixture_'.$table.'`');
     }
     foreach ([
         'plugin'=>'id INT PRIMARY KEY AUTO_INCREMENT, module VARCHAR(20), name VARCHAR(100), status INT',
         'plugin_hook'=>'module VARCHAR(20), plugin VARCHAR(100), name VARCHAR(100), status INT',
-        'product'=>'id INT PRIMARY KEY, hidden INT, product_id INT',
+        'product'=>'id INT PRIMARY KEY, name VARCHAR(100) NOT NULL DEFAULT \'\', hidden INT, product_id INT, product_group_id INT NOT NULL DEFAULT 0',
         'client'=>'id INT PRIMARY KEY',
         'order'=>'id INT PRIMARY KEY, client_id INT, type VARCHAR(20), status VARCHAR(20), amount DECIMAL(12,2)',
         'order_item'=>'id INT PRIMARY KEY, order_id INT, client_id INT, host_id INT, product_id INT, type VARCHAR(20)',
@@ -133,6 +141,12 @@ namespace {
     Db::name('plugin')->where('name','AnotherGrade')->update(['status'=>0]);
     $orderInput = ['client_id'=>101,'cart'=>[['product_id'=>201,'qty'=>2,'config_options'=>[]]]];
     check(Grades::before($orderInput)['status'] === 200, 'new purchase plan');
+    Db::name('addon_six_customer_grade_policy')->insert(['id'=>1,'renew_enabled'=>1]);
+    check(Grades::quote(array_replace($event,['scene'=>'renew']))['status'] === 200, 'renewal enabled');
+    check(Grades::before($orderInput)['status'] === 200, 'renewal quote cannot veto a new purchase');
+    $pair=Grades::captureNativeQuote(['product_id'=>201,'qty'=>1,'config_options'=>[]]);
+    check(count($pair['own_quotes'])===1, 'only the purchase is captured in the coupon fallback');
+    Db::name('addon_six_customer_grade_policy')->where('id',1)->update(['renew_enabled'=>0]);
     Db::name('order')->insert(['id'=>301,'client_id'=>101,'type'=>'new','status'=>'Unpaid','amount'=>'200.00']);
     Db::name('order_item')->insertAll([
         ['id'=>401,'order_id'=>301,'client_id'=>101,'host_id'=>501,'product_id'=>201,'type'=>'host'],

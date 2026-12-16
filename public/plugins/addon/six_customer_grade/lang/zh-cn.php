@@ -1,5 +1,6 @@
 <?php
 return [
+    'clientarea_nav_plugin_addon_six_customer_grade'=>'我的用户等级',
     'nav_plugin_addon_six_customer_grade'=>'客户等级',
     'auth_six_customer_grade'=>'客户等级',
     'auth_six_customer_grade_view'=>'查看等级与客户分配',

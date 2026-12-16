@@ -1,91 +1,162 @@
-<style>
-  [v-cloak] { display: none !important; }
-  .customer-grade .grade-toolbar, .customer-grade .grade-actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
-  .customer-grade .grade-card { margin-bottom: 16px; }
-  .customer-grade .grade-form-row { display: flex; gap: 12px; align-items: center; margin-bottom: 12px; }
-  .customer-grade .grade-form-row > label { min-width: 110px; }
-  .customer-grade .grade-search-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0 12px 122px; }
-  .customer-grade .grade-product-block { border-bottom: 1px solid #eee; margin-bottom: 12px; }
-  .customer-grade .grade-feedback { margin: 12px 0; }
-  .customer-grade .grade-help { color: #666; margin: 8px 0 16px; }
-</style>
 <div id="content" class="customer-grade" v-cloak>
   <com-config>
-    <t-card class="grade-card" title="用户等级">
-      <p class="grade-help">为指定商品设置等级减免比例，并按已知客户 ID 授予等级。10 表示减免 10%；停用等级后，该等级优惠不再使用。</p>
-      <p v-if="competingProvider" class="grade-feedback" role="alert">已启用另一等级折扣提供者 {{competingProvider}}。本插件暂停新分配与报价减免，现有等级及客户分配保留。若要改用本插件，请先在原生应用列表停用另一等级插件，再返回这里点「刷新」，确认提示消失，并用测试客户核对报价后继续分配。不要同时启用两套等级折扣。</p>
-      <div class="grade-toolbar">
+    <t-card class="list-card-container">
+     <t-tabs v-model="tab">
+      <t-tab-panel value="grades" label="等级规则">
+      <t-alert style="margin:16px 0" message="按商品或分组设置减免，再到「客户等级」搜索客户并授予等级。指定商品优先，停用后暂停优惠。"></t-alert>
+      <p v-if="competingProvider" style="margin:12px 0;color:var(--td-error-color)" role="alert">已启用另一等级折扣提供者 {{competingProvider}}。本插件暂停新分配与报价减免，现有等级及客户分配保留。若要改用本插件，请先在原生应用列表停用另一等级插件，再返回这里点「刷新」，确认提示消失，并用测试客户核对报价后继续分配。不要同时启用两套等级折扣。</p>
+      <t-space break-line align="center" style="margin:8px 0">
         <t-button theme="primary" @click="openCreate" v-permission="'auth_six_customer_grade_create'">新建等级</t-button>
         <t-button theme="default" :loading="loading" @click="loadGrades">刷新</t-button>
-      </div>
-      <p v-if="gradeError" class="grade-feedback" role="alert">{{gradeError}}</p>
+      </t-space>
+      <p v-if="gradeError" style="margin:12px 0;color:var(--td-error-color)" role="alert">{{gradeError}}</p>
       <t-table row-key="id" :data="grades" :columns="columns" :loading="loading" size="medium" hover>
         <template #status="{row}">
           <t-tag :theme="Number(row.status) === 1 ? 'success' : 'default'" variant="light">{{Number(row.status) === 1 ? '使用中' : '已停用'}}</t-tag>
         </template>
         <template #products="{row}">
-          <span v-if="!row.products || !row.products.length">未指定商品</span>
-          <span v-else>{{productSummary(row.products)}}</span>
+          <span v-if="row.group_rules && row.group_rules.length">{{row.group_rules.length}} 个商品分组　</span>
+          <span v-else-if="!row.products || !row.products.length">未设置减免</span>
+          <span v-if="row.products && row.products.length">{{productSummary(row.products)}}</span>
         </template>
         <template #op="{row}">
-          <div class="grade-actions">
+          <t-space break-line align="center" style="margin:8px 0">
             <t-button size="small" theme="default" variant="text" @click="openEdit(row)" v-permission="'auth_six_customer_grade_update'">编辑</t-button>
             <t-button size="small" :theme="Number(row.status) === 1 ? 'danger' : 'default'" variant="text" @click="confirmToggle(row)" v-permission="'auth_six_customer_grade_update'">{{Number(row.status) === 1 ? '停用' : '启用'}}</t-button>
-          </div>
+          </t-space>
         </template>
       </t-table>
-      <p v-if="!loading && !gradeError && grades.length === 0" role="status">暂无等级。先新建等级，再指定商品及优惠。</p>
-    </t-card>
 
-    <t-card class="grade-card" title="客户等级">
-      <p class="grade-help">可按姓名搜索客户后选择，或输入已知客户 ID。选择后会按 ID 回读当前等级；授予和撤销只影响这位客户。</p>
-      <div class="grade-toolbar">
+      </t-tab-panel>
+      <t-tab-panel value="matrix" label="分组折扣矩阵">
+        <p>行是原生商品二级分组，列是等级。商品专属折扣优先于分组折扣。未设置的分组仍可单独指定商品。</p>
+        <p v-if="groupError" role="alert">{{groupError}}</p>
+        <t-table row-key="id" :data="productGroups" :columns="matrixColumns" :loading="loading" hover bordered></t-table>
+        <p style="margin:12px 0;color:var(--td-text-color-secondary)">仅显示公开分组。有修改权限时，点击单元格即可编辑对应规则。</p>
+      </t-tab-panel>
+      <t-tab-panel value="policy" label="自动等级与续费">
+        <t-alert message="自动等级按 V10 已付款新购、续费和升级订单的净实付累计判断，已完成退款会扣回。手动授予的等级始终优先。"></t-alert>
+        <p v-if="policyError" role="alert">{{policyError}}</p>
+        <t-form label-width="160px" style="max-width:720px;margin:20px 0">
+          <t-form-item label="自动升降级"><t-switch v-model="policy.auto_enabled" :custom-value="[1,0]" :disabled="!$checkPermission('auth_six_customer_grade_policy')"></t-switch></t-form-item>
+          <t-form-item label="续费折扣"><t-switch v-model="policy.renew_enabled" :custom-value="[1,0]" :disabled="!$checkPermission('auth_six_customer_grade_policy')"></t-switch><span style="margin-left:12px">启用后复用等级商品或分组折扣，仅计 V10 普通续费报价</span></t-form-item>
+          <t-form-item label="等级有效天数"><t-input-number v-model="policy.valid_days" :min="0" :max="3650" :decimal-places="0" :disabled="!$checkPermission('auth_six_customer_grade_policy')"></t-input-number><span style="margin-left:12px">0 表示不设到期日</span></t-form-item>
+          <t-form-item label="消费门槛"><p>从低到高设置，客户净消费满足最高门槛时使用对应等级。付款与完成退款后会重新计算。</p></t-form-item>
+          <t-form-item v-for="(tier,index) in policy.tiers" :key="index" :label="'门槛 '+(index+1)">
+            <t-select v-model="tier.grade_id" style="width:200px" :disabled="!$checkPermission('auth_six_customer_grade_policy')"><t-option v-for="grade in activeGrades" :key="grade.id" :value="Number(grade.id)" :label="grade.name"></t-option></t-select>
+            <t-input v-model="tier.threshold" style="width:170px;margin:0 12px" placeholder="净消费金额（元）" :disabled="!$checkPermission('auth_six_customer_grade_policy')"></t-input>
+            <t-button theme="default" variant="text" @click="policy.tiers.splice(index,1)" v-permission="'auth_six_customer_grade_policy'">移除</t-button>
+          </t-form-item>
+          <t-form-item><t-button @click="policy.tiers.push({grade_id:null,threshold:''})" v-permission="'auth_six_customer_grade_policy'">添加门槛</t-button></t-form-item>
+          <t-form-item><t-button theme="primary" :loading="policySaving" @click="savePolicy" v-permission="'auth_six_customer_grade_policy'">保存规则</t-button></t-form-item>
+        </t-form>
+        <t-divider>存量实例续费</t-divider>
+        <p>按客户查看已有实例，勾选后开启等级续费。会保存原续费金额，关闭时恢复；新购实例在付款后自动处理。</p>
+        <t-space break-line align="center"><t-input-number v-model="hostFilter.client_id" :min="1" :decimal-places="0" placeholder="客户 ID"></t-input-number><t-input-number v-model="hostFilter.product_id" :min="0" :decimal-places="0" placeholder="商品 ID（可选）"></t-input-number><t-button @click="loadHosts(1)">查询实例</t-button></t-space>
+        <p v-if="hostError" role="alert" style="color:var(--td-error-color)">{{hostError}}</p>
+        <t-table v-if="hosts.length" row-key="id" :data="hosts" :columns="hostColumns" style="margin-top:16px">
+          <template #selected="{row}"><t-checkbox :checked="selectedHosts.includes(Number(row.id))" @change="toggleHost(row.id)"></t-checkbox></template>
+          <template #amount="{row}">{{row.original_amount===null ? row.renew_amount : row.original_amount}} → {{row.renew_amount}}</template>
+          <template #enabled="{row}">{{row.original_amount===null ? '未启用' : '已启用'}}</template>
+        </t-table>
+        <t-space style="margin-top:12px"><t-button :disabled="!selectedHosts.length" @click="confirmHosts(true)" v-permission="'auth_six_customer_grade_policy'">开启所选</t-button><t-button :disabled="!selectedHosts.length" @click="confirmHosts(false)" v-permission="'auth_six_customer_grade_policy'">关闭并恢复所选</t-button></t-space>
+        <t-space style="margin-top:12px"><t-button :disabled="hostPage<=1" @click="loadHosts(hostPage-1)">上一页</t-button><span>第 {{hostPage}} 页，共 {{hostTotal}} 个</span><t-button :disabled="hostPage*20>=hostTotal" @click="loadHosts(hostPage+1)">下一页</t-button></t-space>
+      </t-tab-panel>
+      <t-tab-panel value="members" label="等级客户">
+        <t-select v-model="memberGradeId" @change="loadMembers(1)" placeholder="选择等级" style="width:230px"><t-option v-for="grade in grades" :key="grade.id" :value="Number(grade.id)" :label="grade.name"></t-option></t-select>
+        <t-button :loading="membersLoading" @click="loadMembers(1)">查看客户</t-button>
+        <p v-if="membersError" role="alert">{{membersError}}</p>
+        <p style="margin:12px 0">仅显示当前管理员可见的客户，点击客户编号可核对等级。</p>
+        <t-space break-line style="margin-bottom:16px"><t-button v-for="id in memberIds" :key="id" theme="default" :disabled="clientSaving" @click="viewMember(id)">客户 #{{id}}</t-button>
+        <span v-if="memberGradeId && !membersLoading && !membersError && !memberIds.length">本页暂无可见客户</span></t-space><br>
+        <t-button :disabled="memberPage<=1||membersLoading" @click="loadMembers(memberPage-1)">上一页</t-button><span>第 {{memberPage}} 页</span><t-button :disabled="!membersHasMore||membersLoading" @click="loadMembers(memberPage+1)">下一页</t-button>
+      </t-tab-panel>
+      <t-tab-panel value="customers" label="客户等级">
+      <t-alert style="margin:16px 0" message="可按姓名搜索客户后选择，或输入已知客户 ID。选择后会按 ID 回读当前等级；授予和撤销只影响这位客户。"></t-alert>
+      <t-space break-line align="center" style="margin:8px 0">
         <t-input v-model="clientKeyword" @input="invalidateClientSearch" @clear="invalidateClientSearch" placeholder="输入客户姓名关键词" clearable style="max-width:260px" aria-label="客户姓名关键词"></t-input>
         <t-button theme="default" :loading="clientSearchLoading" :disabled="!clientKeyword.trim()" @click="searchClients">搜索客户</t-button>
-        <t-select v-if="clientResults.length" v-model="selectedClientSearchId" filterable clearable placeholder="选择搜索结果（姓名与 ID）" style="min-width:280px" @change="chooseClient">
+        <t-select v-if="clientResults.length" v-model="selectedClientSearchId" filterable clearable placeholder="选择搜索结果（姓名与 ID）" style="width:280px" @change="chooseClient">
           <t-option v-for="item in clientResults" :key="item.id" :value="item.id" :label="item.label"></t-option>
         </t-select>
-      </div>
-      <p v-if="clientSearchError" class="grade-feedback" role="alert">{{clientSearchError}}</p>
-      <div class="grade-toolbar">
+      </t-space>
+      <p v-if="clientSearchError" style="margin:12px 0;color:var(--td-error-color)" role="alert">{{clientSearchError}}</p>
+      <t-space break-line align="center" style="margin:8px 0">
         <t-input-number v-model="clientId" :min="1" :decimal-places="0" placeholder="客户 ID" :disabled="clientSaving" @input="invalidateClient" @change="invalidateClient"></t-input-number>
         <t-button theme="default" :loading="clientLoading" :disabled="clientSaving" @click="loadClient">查询客户</t-button>
-      </div>
-      <p v-if="clientError" class="grade-feedback" role="alert">{{clientError}}</p>
-      <div v-if="client" class="grade-feedback">
-        <p>客户 #{{client.client_id}}：{{client.grade_id ? (client.grade_name || ('等级 #' + client.grade_id)) : '尚未授予等级'}}</p>
-        <div class="grade-toolbar">
-          <t-select v-model="selectedGradeId" placeholder="选择使用中的等级" style="min-width:240px">
+      </t-space>
+      <p v-if="clientError" style="margin:12px 0;color:var(--td-error-color)" role="alert">{{clientError}}</p>
+      <div v-if="client" style="margin-top:16px">
+        <p>客户 #{{client.client_id}}：{{client.grade_id ? (client.grade_name || ('等级 #' + client.grade_id)) : '尚未授予等级'}}　<span v-if="client.grade_id">{{client.source==='auto'?'自动':'手动'}}　{{client.expires_at ? ('有效至 '+new Date(client.expires_at*1000).toLocaleDateString()) : '长期有效'}}</span></p>
+        <t-space break-line align="center" style="margin:8px 0">
+          <t-select v-model="selectedGradeId" placeholder="选择使用中的等级" style="width:240px">
             <t-option v-for="grade in activeGrades" :key="grade.id" :value="Number(grade.id)" :label="grade.name"></t-option>
           </t-select>
           <t-button theme="primary" :disabled="competingProvider || !selectedGradeId || clientSaving" :loading="clientSaving" @click="assignClient" v-permission="'auth_six_customer_grade_assign'">授予等级</t-button>
           <t-button theme="default" :disabled="!client.grade_id || clientSaving" :loading="clientSaving" @click="revokeClient" v-permission="'auth_six_customer_grade_revoke'">撤销等级</t-button>
-        </div>
+        </t-space>
       </div>
+      <t-divider>批量调整客户等级</t-divider>
+      <p>填写已核对的客户编号，最多 100 位。提交前逐一检查客户查看权限，任一客户不合格时整批不处理。</p>
+      <t-select v-if="clientResults.length" v-model="batchSelectedIds" multiple filterable placeholder="从上方搜索结果选择客户" style="width:400px"><t-option v-for="item in clientResults" :key="item.id" :value="item.id" :label="item.label"></t-option></t-select>
+      <t-input v-model="batchIds" placeholder="客户编号，以逗号分隔" style="max-width:500px"></t-input>
+      <t-select v-model="batchGradeId" placeholder="选择目标等级" style="width:230px"><t-option v-for="grade in activeGrades" :key="grade.id" :value="Number(grade.id)" :label="grade.name"></t-option></t-select>
+      <t-button :loading="batchSaving" @click="batchApply(false)" v-permission="'auth_six_customer_grade_assign'">批量授予</t-button>
+      <t-button :loading="batchSaving" @click="batchApply(true)" v-permission="'auth_six_customer_grade_revoke'">批量撤销</t-button>
+      <p v-if="batchError" role="alert">{{batchError}}</p>
+      </t-tab-panel>
+     </t-tabs>
     </t-card>
 
-    <t-dialog :visible.sync="editVisible" :header="editingId ? '编辑等级' : '新建等级'" width="700px" :close-on-overlay-click="false">
-      <div class="grade-form-row"><label for="grade-name">等级名称</label><t-input id="grade-name" v-model="form.name" maxlength="80" placeholder="例如：合作客户"></t-input></div>
-      <div class="grade-form-row"><label>状态</label><t-switch v-model="form.status" :custom-value="[1,0]"></t-switch><span>{{Number(form.status) === 1 ? '使用中' : '已停用'}}</span></div>
-      <p class="grade-help">逐项填写已知商品 ID 与减免比例（%）。10 表示减免 10%；每个商品只能填一次。未填写的商品不享受该等级优惠。</p>
-      <div v-for="(product, index) in form.products" :key="product.key" class="grade-product-block">
-        <div class="grade-form-row">
+    <t-dialog :visible.sync="hostVisible" :header="hostAction ? '确认开启等级续费' : '确认恢复原续费金额'" width="520px" :close-on-overlay-click="false">
+      <p>将处理实例 #{{selectedHosts.join('、')}}。开启后续费报价按当前等级计算，关闭后恢复保存的原金额。</p>
+      <template #footer><t-button @click="hostVisible=false">取消</t-button><t-button theme="primary" :loading="hostSaving" @click="saveHosts">确认</t-button></template>
+    </t-dialog>
+    <t-dialog :visible.sync="batchVisible" header="确认批量调整等级" :close-on-overlay-click="false" :close-on-esc-keydown="!batchSaving" :close-btn="!batchSaving" width="520px">
+      <div v-if="batchPlan">
+        <p>将对 {{batchPlan.ids.length}} 位客户{{batchPlan.action}}。原有等级将被替换或撤销。</p>
+        <p style="margin-top:12px;max-height:180px;overflow:auto;overflow-wrap:anywhere">客户编号　{{batchPlan.ids.join('、')}}</p>
+      </div>
+      <template #footer>
+        <t-button theme="default" :disabled="batchSaving" @click="batchVisible=false">取消</t-button>
+        <t-button :loading="batchSaving" @click="submitBatch">确认调整</t-button>
+      </template>
+    </t-dialog>
+    <t-dialog :visible.sync="editVisible" :header="editingId ? '编辑等级' : '新建等级'" width="700px" top="6vh" :close-on-overlay-click="false">
+      <div style="max-height:63vh;overflow-y:auto;padding-right:8px">
+      <t-space break-line align="center" style="margin:8px 0"><label for="grade-name">等级名称</label><t-input id="grade-name" v-model="form.name" :maxlength="80" placeholder="例如：合作客户"></t-input></t-space>
+      <t-space break-line align="center" style="margin:8px 0"><label>代表色</label><t-input v-model="form.color" placeholder="#2374c6" style="width:120px"></t-input><span :style="{background:form.color,display:'inline-block',width:'22px',height:'22px'}"></span><label>备注</label><t-input v-model="form.remark" :maxlength="200" style="width:260px"></t-input></t-space>
+      <t-space break-line align="center" style="margin:8px 0"><label>状态</label><t-switch v-model="form.status" :custom-value="[1,0]"></t-switch><span>{{Number(form.status) === 1 ? '使用中' : '已停用'}}</span></t-space>
+      <t-alert style="margin:16px 0" message="按比例减免时填 10 即打九折。固定减免按金额计算。新购时每款商品只匹配一条规则。"></t-alert>
+      <t-divider>分组折扣</t-divider>
+      <p>按当前商品所属二级分组长期生效。商品专属规则覆盖所属分组规则。改变商品分组会改变以后报价。</p>
+      <t-space v-for="(rule,index) in form.group_rules" :key="rule.key" break-line align="center" style="margin:8px 0"><t-select v-model="rule.group_id" placeholder="商品二级分组" style="width:230px"><t-option v-for="group in productGroups" :key="group.id" :value="Number(group.id)" :label="group.name"></t-option></t-select><t-select v-model="rule.discount_type" style="width:130px"><t-option value="percent" label="按比例减免"></t-option><t-option value="fixed" label="固定金额减免"></t-option></t-select><t-input-number v-if="rule.discount_type==='percent'" v-model="rule.discount_percent" :min="0.01" :max="99.99" :decimal-places="2"></t-input-number><t-input-number v-else v-model="rule.fixed_discount" :min="0.01" :decimal-places="2"></t-input-number><t-button variant="text" @click="form.group_rules.splice(index,1)">移除</t-button></t-space>
+      <t-button size="small" @click="form.group_rules.push(blankGroup())">添加分组规则</t-button>
+      <t-divider>商品专属折扣</t-divider>
+      <t-space break-line align="center" style="margin:12px 0"><label>批量选入当前商品</label><t-select v-model="selectedGroup" placeholder="选择二级分组" style="width:250px"><t-option v-for="group in productGroups" :key="group.id" :value="Number(group.id)" :label="group.name"></t-option></t-select><t-input-number v-model="groupPercent" :min="0.01" :max="99.99" :decimal-places="2" placeholder="减免 %"></t-input-number><t-button :loading="groupLoading" @click="addGroupProducts">添加分组商品</t-button></t-space>
+      <p v-if="groupError" role="alert">{{groupError}}</p>
+      <p v-if="form.products.length">按 100 元原价示例，首个商品减免 {{previewDiscount(form.products[0])}} 元，应付 {{(100-Number(previewDiscount(form.products[0]))).toFixed(2)}} 元。实际订单按 V10 报价与优惠叠加规则计算。</p>
+      <div v-for="(product, index) in form.products" :key="product.key" style="margin:12px 0">
+        <t-space break-line align="center" style="margin:8px 0">
           <label>商品 {{index + 1}}</label>
           <t-input-number v-model="product.product_id" :min="1" :decimal-places="0" placeholder="商品 ID"></t-input-number>
-          <t-input-number v-model="product.discount_percent" :min="0.01" :max="99.99" :decimal-places="2" placeholder="减免比例 %"></t-input-number>
+          <t-select v-model="product.discount_type" style="width:120px"><t-option value="percent" label="按比例减免"></t-option><t-option value="fixed" label="固定金额减免"></t-option></t-select>
+          <t-input-number v-if="product.discount_type==='percent'" v-model="product.discount_percent" :min="0.01" :max="99.99" :decimal-places="2" placeholder="减免比例 %"></t-input-number>
+          <t-input-number v-else v-model="product.fixed_discount" :min="0.01" :decimal-places="2" placeholder="减免金额 元"></t-input-number>
           <t-button theme="default" variant="text" @click="removeProduct(index)">移除</t-button>
-        </div>
-        <div class="grade-search-row">
+        </t-space>
+        <t-space break-line align="center" style="margin:8px 0">
           <t-input v-model="product.searchKeyword" @input="invalidateProductSearch(product)" @clear="invalidateProductSearch(product)" placeholder="输入商品名称关键词" clearable style="max-width:220px" :aria-label="'商品 ' + (index + 1) + ' 名称关键词'"></t-input>
           <t-button theme="default" size="small" :loading="product.searchLoading" :disabled="!product.searchKeyword.trim()" @click="searchProducts(product)">搜索商品</t-button>
-          <t-select v-if="product.searchResults.length" v-model="product.selectedSearchId" filterable clearable placeholder="选择商品名称与 ID" style="min-width:260px" @change="chooseProduct(product, $event)">
+          <t-select v-if="product.searchResults.length" v-model="product.selectedSearchId" filterable clearable placeholder="选择商品名称与 ID" style="width:260px" @change="chooseProduct(product, $event)">
             <t-option v-for="item in product.searchResults" :key="item.id" :value="item.id" :label="item.label"></t-option>
           </t-select>
-        </div>
-        <p v-if="product.searchError" class="grade-search-row" role="alert">{{product.searchError}}</p>
+        </t-space>
+        <p v-if="product.searchError" style="color:var(--td-error-color)" role="alert">{{product.searchError}}</p>
       </div>
       <t-button theme="default" size="small" @click="addProduct">添加商品</t-button>
-      <p v-if="formError" class="grade-feedback" role="alert">{{formError}}</p>
+      </div>
+      <p v-if="formError" style="margin:12px 0;color:var(--td-error-color)" role="alert">{{formError}}</p>
       <template slot="footer">
         <t-button theme="default" :disabled="saving" @click="editVisible=false">取消</t-button>
         <t-button theme="primary" :loading="saving" :disabled="saving" @click="saveGrade">保存</t-button>
