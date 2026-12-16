@@ -54,6 +54,6 @@ regexes = ['''^(?:auth(?:_clientarea)?|Access)\.php": ?"[a-f0-9]{64}"$''']
 [[allowlists]]
 targetRules = ["local-home"]
 condition = "AND"
-paths = ['''(?:^|/)addon/six_customer_grade/template/assets/badge\.js$''']
+paths = ['''(?:^|[!/])addon/six_customer_grade/template/assets/badge\.js$''']
 regexTarget = "line"
 regexes = ['''^\s*if \(home \&\& !document\.querySelector\('script\[src\^="/home/template/pc/default/js/home\.js"\]'\)\) return;\s*$''']
