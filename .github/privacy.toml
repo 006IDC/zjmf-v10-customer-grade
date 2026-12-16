@@ -49,3 +49,11 @@ condition = "AND"
 paths = ['''^dist/six_customer_grade[-_][a-z0-9._-]+\.zip!addon/six_customer_grade/v10-manifest\.json$''']
 regexTarget = "match"
 regexes = ['''^(?:auth(?:_clientarea)?|Access)\.php": ?"[a-f0-9]{64}"$''']
+
+# V10 default theme URL in the home-page script selector.
+[[allowlists]]
+targetRules = ["local-home"]
+condition = "AND"
+paths = ['''(?:^|/)addon/six_customer_grade/template/assets/badge\.js$''']
+regexTarget = "line"
+regexes = ['''^\s*if \(home \&\& !document\.querySelector\('script\[src\^="/home/template/pc/default/js/home\.js"\]'\)\) return;\s*$''']

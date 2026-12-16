@@ -2,7 +2,7 @@
 
 给客户指定等级，让他们新购某些商品时享受折扣。每个等级可以给不同商品设置不同的折扣。
 
-[下载 six_customer_grade-1.0.0.zip](https://github.com/006IDC/zjmf-v10-customer-grade/releases/download/v1.0.0/six_customer_grade-1.0.0.zip) · [下载校验文件](https://github.com/006IDC/zjmf-v10-customer-grade/releases/download/v1.0.0/SHA256SUMS.txt) · [适用环境](COMPATIBILITY.md)
+[下载 six_customer_grade-1.0.0.zip](https://github.com/006IDC/zjmf-v10-customer-grade/releases/download/v1.0.0-r2/six_customer_grade-1.0.0.zip) · [下载校验文件](https://github.com/006IDC/zjmf-v10-customer-grade/releases/download/v1.0.0-r2/SHA256SUMS.txt) · [适用环境](COMPATIBILITY.md)
 
 ## 首次安装
 
@@ -56,5 +56,3 @@
 管理员先创建等级，再到「自动等级与续费」设置净消费门槛、有效天数和续费折扣。自动等级默认关闭，续费折扣默认关闭。净消费包括 V10 已付款的新购、续费、升级订单，扣除状态已完成的原生订单退款。付款和退款事件重算，定时任务每次最多扫描 100 名客户，现有客户会逐批同步。手动授予优先于自动计算。手动撤销后，只有下一笔成功付款才可按净消费重新获得自动等级；退款与定时扫描不会恢复。有效天数填 0 表示长期。到期后报价立即停用，定时任务不会无故续期；下一笔成功付款可按当时净消费重新授予。同一等级的新付款可顺延有效期，重复回调不会重复顺延，退款不会续期。
 
 续费减免沿用等级对应商品或分组的比例、固定金额，作用于 V10 核心的普通续费报价。随用随付场景和变更计费周期仍按宿主原价。退款记录若还在审批或退款中，不提前扣减等级净消费。
-
-本地源码候选尚未同步历史 GitHub 1.0.0 下载链接，测试请使用本次交付的安装包及校验值。
