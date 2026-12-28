@@ -2,7 +2,7 @@
 
 给客户指定等级，让他们新购某些商品时享受折扣。每个等级可以给不同商品设置不同的折扣。
 
-[下载 six_customer_grade-1.0.0.zip](https://github.com/006IDC/zjmf-v10-customer-grade/releases/download/v1.0.0-r2/six_customer_grade-1.0.0.zip) · [下载校验文件](https://github.com/006IDC/zjmf-v10-customer-grade/releases/download/v1.0.0-r2/SHA256SUMS.txt) · [适用环境](COMPATIBILITY.md)
+[下载 six_customer_grade-1.0.0.zip](https://github.com/006IDC/zjmf-v10-customer-grade/releases/download/v1.0.0-r3/six_customer_grade-1.0.0.zip) · [下载校验文件](https://github.com/006IDC/zjmf-v10-customer-grade/releases/download/v1.0.0-r3/SHA256SUMS.txt) · [适用环境](COMPATIBILITY.md)
 
 ## 已安装的站点如何升级
 
